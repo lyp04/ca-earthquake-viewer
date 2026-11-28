@@ -2,8 +2,6 @@
 
 # 加州地震查看器 · California Quake Viewer
 
-**カリフォルニア地震情報**
-
 实时地震情报 · 推定烈度地图 · 新地震提醒<br>
 Live earthquake bulletins · Estimated intensity map · New-quake alerts
 
@@ -19,13 +17,13 @@ Live earthquake bulletins · Estimated intensity map · New-quake alerts
 
 ---
 
-## 【概要】简介 · Overview
+## 简介 · Overview
 
-一个日式地震情报风格的网页：深色地图、左侧情报卡片、按城市标出推定烈度、红色 ✕ 标出震源。数据来自 USGS，打开就自动更新。
+一个参考日本地震情报画面风格设计的网页：深色地图、左侧情报卡片、按城市标出推定烈度、红色 ✕ 标出震源。数据来自 USGS，打开就自动更新。
 
-A web page in the style of Japanese earthquake bulletins: dark map, info cards on the left, estimated intensity badges for each city, and a red ✕ at the epicenter. Data comes from the USGS and updates automatically while the page is open.
+A web page styled after Japanese earthquake bulletins: dark map, info cards on the left, estimated intensity badges for each city, and a red ✕ at the epicenter. Data comes from the USGS and updates automatically while the page is open.
 
-## 【情報】功能 · Features
+## 功能 · Features
 
 | | 中文 | English |
 |---|---|---|
@@ -38,7 +36,7 @@ A web page in the style of Japanese earthquake bulletins: dark map, info cards o
 | ⚙️ | **设置**：最小震级（所有地区共用）、时间范围、太平洋时间 / 本机时间 | **Settings**: minimum magnitude (shared by all regions), time range, Pacific / local time |
 | 📱 | 手机上也能用 | Works on phones |
 
-## 【震度】烈度说明 · Intensity scale
+## 烈度说明 · Intensity scale
 
 画面是日式风格，但烈度用的是**美国修正麦加利烈度（MMI，I–X）**，不是日本气象厅震度（0–7）。
 
@@ -59,7 +57,7 @@ The look is Japanese, but intensity uses the **US Modified Mercalli Intensity (M
 - **大致对照 / Rough comparison**：日本震度 4 ≈ MMI V–VI，震度 5 弱 ≈ MMI VII。
   JMA shindo 4 ≈ MMI V–VI, shindo 5-lower ≈ MMI VII.
 
-## 【起動】本地运行 · Run locally
+## 本地运行 · Run locally
 
 整个应用就是一个 `index.html`，不用安装或编译。请用本地服务器打开（需要联网）：
 
@@ -74,7 +72,7 @@ python3 -m http.server 8765
 > 设置保存在浏览器里，并且按网址分开保存：本地版和 GitHub 版各有一份自己的设置。
 > Settings are saved in the browser per address, so the local copy and the GitHub copy each keep their own.
 
-## 【技術】技术 · Tech
+## 技术 · Tech
 
 - 单个 HTML 文件，原生 JavaScript / Single HTML file, plain JavaScript
 - [D3.js v7](https://d3js.org/) + [TopoJSON](https://github.com/topojson/topojson-client)
@@ -82,12 +80,12 @@ python3 -m http.server 8765
   USGS FDSN event API (full refresh) + “past hour” summary feed (fast check)
 - GitHub Pages：推送到 `main` 后约一分钟自动更新 / redeploys about a minute after a push to `main`
 
-## 【出典】数据来源 · Data sources
+## 数据来源 · Data sources
 
 - 地震 / Earthquakes：[USGS](https://earthquake.usgs.gov/)
 - 城市名称、坐标、人口 / City names, coordinates, population：[GeoNames](https://www.geonames.org/)（CC BY 4.0）。湾区补充了一些城市，人口为约数 / Some extra Bay Area towns were added with approximate populations.
 
-## 【注意】重要说明 · Important
+## 重要说明 · Important
 
 > [!WARNING]
 > **这不是地震预警。** USGS 一般在地震后几分钟才发布数据。要在摇晃前收到警报，请安装 [MyShake](https://myshake.berkeley.edu/)（手机 / Mac），或打开手机的地震警报 / 紧急警报。
