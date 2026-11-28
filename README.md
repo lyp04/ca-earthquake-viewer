@@ -95,3 +95,9 @@ python3 -m http.server 8765
 - 海啸信息以 [tsunami.gov](https://www.tsunami.gov/) 为准 / For tsunami information, follow [tsunami.gov](https://www.tsunami.gov/).
 - 连不上 USGS 时，页面显示加州历史大地震示例，并标明不是实时数据。
   If the USGS can’t be reached, the page shows past California quakes, clearly marked as not live.
+
+## 许可证 · License
+
+代码使用 [MIT 许可证](LICENSE)。内嵌的城市数据仍遵循 GeoNames 的 CC BY 4.0 许可；地震数据来自 USGS。
+
+Code is released under the [MIT License](LICENSE). Embedded city data remains under GeoNames’ CC BY 4.0 license; earthquake data comes from the USGS.
