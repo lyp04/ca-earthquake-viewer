@@ -1,0 +1,1103 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);box-sizing:border-box;height:100%}[hidden]{display:none!important}</style>
+</head>
+<body>
+<title>加州地震查看器</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Akshar:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;700&display=swap">
+<style>
+/* Layout: full-bleed dark map, floating panel column on the left, icon tab rail beside it; on phones the panel drops below the map. */
+:root {
+  color-scheme: dark;
+  --ocean-1: #1b2436;
+  --ocean-2: #10161f;
+  --land: #3a3f38;
+  --land-other: #2a2e2b;
+  --border: rgba(214, 222, 235, .55);
+  --panel: #1c2433;
+  --panel-head: #2f4166;
+  --panel-line: #33405a;
+  --chip: #283349;
+  --fg: #eef2f8;
+  --fg-dim: #a9b4c7;
+  --fg-faint: #6f7c93;
+  --accent: #5aa7ff;
+  --danger: #ff5a4a;
+  --shadow: 0 6px 18px rgba(0, 0, 0, .45);
+  --f-num: "Akshar", "Noto Sans SC", system-ui, sans-serif;
+  --f-text: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --panel-w: 264px;
+}
+html, body { height: 100%; }
+body {
+  margin: 0; background: var(--ocean-2); color: var(--fg);
+  font-family: var(--f-text); font-size: 14px; overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+button { font: inherit; color: inherit; }
+button:focus-visible, select:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+#app { position: relative; height: 100%; width: 100%; overflow: hidden; }
+#map { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+#map:active { cursor: grabbing; }
+
+.land { fill: var(--land); stroke: var(--border); stroke-width: .6; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.land.other { fill: var(--land-other); stroke: rgba(214, 222, 235, .25); }
+.lines { fill: none; stroke: var(--border); stroke-width: .8; vector-effect: non-scaling-stroke; stroke-linejoin: round; pointer-events: none; }
+.lines.other { stroke: rgba(214, 222, 235, .25); }
+.cell { stroke: rgba(214, 222, 235, .13); stroke-width: .5; vector-effect: non-scaling-stroke; fill: transparent; pointer-events: none; }
+.cell.on { stroke: rgba(20, 26, 37, .45); }
+.badge rect { stroke-width: 1.5; }
+.badge text { font-family: var(--f-num); font-weight: 600; text-anchor: middle; dominant-baseline: central; }
+.city-label { font-family: var(--f-text); font-size: 11px; fill: rgba(238, 242, 248, .55); paint-order: stroke; stroke: rgba(10, 14, 20, .8); stroke-width: 3px; text-anchor: middle; pointer-events: none; }
+.city-dot { fill: rgba(238, 242, 248, .55); }
+.quake-dot { stroke: rgba(0, 0, 0, .55); stroke-width: 1; cursor: pointer; }
+.quake-dot:hover { stroke: #fff; stroke-width: 2; }
+.epi-ring { fill: none; stroke: var(--danger); stroke-width: 2; opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .epi-ring { animation: ring 2.2s ease-out infinite; }
+  @keyframes ring { 0% { r: 8; opacity: .9; } 100% { r: 46; opacity: 0; } }
+  .flash { animation: flash 1.2s ease-out 3; }
+  @keyframes flash { 0%, 100% { background: var(--panel-head); } 40% { background: #b8322a; } }
+}
+
+/* panel column */
+#side {
+  position: absolute; z-index: 5;
+  top: max(12px, env(safe-area-inset-top, 0px));
+  left: max(12px, env(safe-area-inset-left, 0px));
+  bottom: max(12px, env(safe-area-inset-bottom, 0px));
+  width: var(--panel-w); display: flex; flex-direction: column; gap: 10px;
+  pointer-events: none;
+}
+.card { background: var(--panel); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; pointer-events: auto; }
+.card-head {
+  background: var(--panel-head); text-align: center; font-weight: 700; font-size: 15px;
+  padding: 6px 10px; letter-spacing: .04em; display: flex; align-items: center; justify-content: center; gap: 6px;
+}
+.card-head .ico { width: 16px; height: 16px; border: 1.6px solid currentColor; border-radius: 50%; display: inline-grid; place-items: center; font: 700 10px/1 var(--f-num); }
+.card-body { padding: 10px 12px 12px; }
+.tabpane { display: flex; flex-direction: column; gap: 10px; min-height: 0; flex: 1; }
+.tabpane[hidden] { display: none !important; }
+#pane-set { overflow-y: auto; scrollbar-width: thin; scrollbar-color: #3d4a64 transparent; }
+#pane-set > .card { flex: none; }
+.grow { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.scroll { overflow-y: auto; min-height: 0; flex: 1; scrollbar-width: thin; scrollbar-color: #3d4a64 transparent; }
+
+/* main info */
+.maxbox {
+  border-radius: 8px; display: flex; align-items: center; justify-content: space-between;
+  padding: 8px 18px 8px 16px; min-height: 76px; gap: 8px; transition: background .3s;
+}
+.maxbox .lbl { font-weight: 700; font-size: 19px; line-height: 1.2; }
+.maxbox .lbl small { display: block; font-size: 11px; font-weight: 500; opacity: .8; letter-spacing: .02em; }
+.maxbox .val { font: 600 58px/1 var(--f-num); letter-spacing: -.01em; }
+.when { margin-top: 8px; font-size: 13px; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
+.where { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin-top: 2px; }
+.where b { font-size: 21px; line-height: 1.25; font-weight: 700; word-break: break-word; }
+.where span { font-size: 13px; color: var(--fg-dim); }
+.rows { display: grid; gap: 4px; margin-top: 10px; }
+.row { display: grid; grid-template-columns: 1fr auto 12px; align-items: center; gap: 10px; }
+.row .k { font-size: 14px; color: var(--fg); }
+.row .v { font: 600 34px/1.05 var(--f-num); text-align: right; font-variant-numeric: tabular-nums; }
+.row .v small { font-size: 20px; margin-left: 1px; }
+.row .bar { width: 12px; height: 30px; border-radius: 2px; }
+.pill {
+  margin-top: 10px; background: var(--chip); border-radius: 8px; text-align: center;
+  font-weight: 700; font-size: 16px; padding: 8px 10px; line-height: 1.3;
+}
+.pill.warn { background: #6b1f1f; color: #ffd9d4; }
+.pill small { display: block; font-size: 11px; font-weight: 400; color: var(--fg-dim); }
+.pill.warn small { color: #ffbdb4; }
+.src { margin-top: 8px; display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--fg-faint); }
+.src a { color: var(--accent); text-decoration: none; }
+.src a:hover { text-decoration: underline; }
+
+/* history list */
+.hist { list-style: none; margin: 0; padding: 6px 8px; display: grid; gap: 6px; }
+.hist button {
+  width: 100%; display: grid; grid-template-columns: 52px 1fr; gap: 10px; align-items: center;
+  background: transparent; border: 0; padding: 4px; border-radius: 8px; text-align: left; cursor: pointer;
+}
+.hist button:hover { background: rgba(255, 255, 255, .05); }
+.hist button[aria-current="true"] { background: rgba(90, 167, 255, .14); }
+.mini {
+  width: 52px; height: 52px; border-radius: 8px; display: grid; place-items: center; text-align: center;
+  font: 600 28px/1 var(--f-num); position: relative; padding-top: 10px; box-sizing: border-box;
+}
+.mini::before { content: attr(data-l); position: absolute; top: 5px; left: 0; right: 0; font: 700 8.5px/1 var(--f-text); letter-spacing: .02em; }
+.hmeta { min-width: 0; display: grid; gap: 1px; }
+.hmeta .p { font-weight: 700; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hmeta .t { font-size: 11.5px; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
+.hmeta .m { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--fg-dim); }
+.hmeta .m b { font: 600 19px/1 var(--f-num); color: var(--fg); }
+.hmeta .m i { display: inline-block; width: 6px; height: 14px; border-radius: 1px; }
+.empty { padding: 14px; color: var(--fg-dim); font-size: 13px; text-align: center; line-height: 1.6; }
+
+/* activity */
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; text-align: center; }
+.stats div { background: var(--chip); border-radius: 8px; padding: 6px 4px; }
+.stats b { display: block; font: 600 24px/1.1 var(--f-num); font-variant-numeric: tabular-nums; }
+.stats span { font-size: 11px; color: var(--fg-dim); }
+#chart { width: 100%; height: 130px; display: block; margin-top: 8px; }
+#chart text { font-family: var(--f-num); font-size: 10px; fill: var(--fg-faint); }
+#chart .grid line { stroke: rgba(255, 255, 255, .07); }
+.note { font-size: 12px; color: var(--fg-dim); line-height: 1.6; }
+.note a { color: var(--accent); }
+
+/* settings */
+.set { display: grid; gap: 14px; }
+.set label.t { display: block; font-size: 12px; color: var(--fg-dim); margin-bottom: 5px; letter-spacing: .03em; }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--chip); border-radius: 8px; padding: 3px; gap: 3px; }
+.seg button { border: 0; background: transparent; padding: 6px 4px; border-radius: 6px; cursor: pointer; font-size: 13px; color: var(--fg-dim); white-space: nowrap; }
+.seg button[aria-pressed="true"] { background: var(--panel-head); color: var(--fg); font-weight: 700; }
+.toggle { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 14px; cursor: pointer; }
+.toggle input { appearance: none; width: 40px; height: 22px; border-radius: 11px; background: var(--chip); position: relative; cursor: pointer; flex: none; margin: 0; transition: background .2s; }
+.toggle input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--fg-dim); transition: transform .2s, background .2s; }
+.toggle input:checked { background: #2f6fcf; }
+.toggle input:checked::after { transform: translateX(18px); background: #fff; }
+
+/* tab rail */
+#tabs {
+  position: absolute; z-index: 6;
+  top: max(12px, env(safe-area-inset-top, 0px));
+  left: calc(max(12px, env(safe-area-inset-left, 0px)) + var(--panel-w) + 8px);
+  display: flex; flex-direction: column; gap: 4px; background: rgba(20, 26, 37, .88);
+  border-radius: 10px; padding: 4px; box-shadow: var(--shadow);
+}
+#tabs button {
+  width: 34px; height: 34px; border-radius: 8px; border: 0; background: transparent; color: var(--fg-dim);
+  display: grid; place-items: center; cursor: pointer; position: relative;
+}
+#tabs button[aria-selected="true"] { background: #3a4660; color: #fff; }
+#tabs button:hover { color: #fff; }
+#tabs svg { width: 20px; height: 20px; }
+#tabs .dot { position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--danger); }
+
+/* top bar */
+#top {
+  position: absolute; z-index: 4;
+  top: max(12px, env(safe-area-inset-top, 0px));
+  left: calc(max(12px, env(safe-area-inset-left, 0px)) + var(--panel-w) + 58px);
+  right: max(12px, env(safe-area-inset-right, 0px));
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; pointer-events: none;
+}
+#top > * { pointer-events: auto; }
+.clock {
+  background: rgba(14, 18, 26, .88); border-radius: 8px; padding: 5px 12px; display: flex; align-items: baseline; gap: 8px;
+  font: 500 21px/1.2 var(--f-num); font-variant-numeric: tabular-nums; letter-spacing: .02em; box-shadow: var(--shadow);
+}
+.clock small { font: 500 12px/1 var(--f-text); color: var(--fg-dim); }
+.clock.stale { color: #ffb4a8; }
+#region { box-shadow: var(--shadow); background: rgba(14, 18, 26, .88); }
+#region button { padding: 7px 14px; font-size: 14px; }
+
+/* map controls */
+#zoomctl {
+  position: absolute; z-index: 4;
+  left: calc(max(12px, env(safe-area-inset-left, 0px)) + var(--panel-w) + 14px);
+  bottom: max(16px, env(safe-area-inset-bottom, 0px));
+  display: grid; gap: 10px;
+}
+#zoomctl .grp { background: rgba(14, 18, 26, .88); border-radius: 10px; display: grid; box-shadow: var(--shadow); }
+#zoomctl button { width: 44px; height: 44px; border: 0; background: transparent; cursor: pointer; display: grid; place-items: center; color: var(--fg); }
+#zoomctl button:hover { color: var(--accent); }
+#zoomctl svg { width: 24px; height: 24px; }
+
+#legend {
+  position: absolute; z-index: 4;
+  right: max(12px, env(safe-area-inset-right, 0px));
+  bottom: max(16px, env(safe-area-inset-bottom, 0px));
+  background: rgba(28, 36, 51, .94); border-radius: 10px; overflow: hidden; box-shadow: var(--shadow); min-width: 128px;
+}
+#legend .card-head { font-size: 13px; padding: 5px 10px; }
+#legend ul { list-style: none; margin: 0; padding: 7px 10px 9px; display: grid; gap: 4px; }
+#legend li { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+#legend .r { min-width: 30px; font-family: var(--f-num); font-weight: 600; }
+#legend i { width: 16px; height: 16px; border-radius: 3px; flex: none; }
+
+#banner {
+  position: absolute; z-index: 7; left: 50%; transform: translateX(-50%);
+  bottom: max(16px, env(safe-area-inset-bottom, 0px)); max-width: min(560px, calc(100% - 32px));
+  background: #3b2f12; color: #ffe7a8; border: 1px solid #7a5d1c; border-radius: 10px; padding: 8px 12px;
+  font-size: 12.5px; line-height: 1.55; box-shadow: var(--shadow); display: flex; gap: 10px; align-items: flex-start;
+}
+#banner button { background: transparent; border: 0; color: inherit; cursor: pointer; font-size: 16px; line-height: 1; padding: 0 2px; }
+
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* wide screens: banner sits between controls */
+@media (min-width: 761px) {
+  #banner { left: calc(var(--panel-w) + 80px); right: 170px; transform: none; max-width: none; }
+}
+
+/* phones */
+@media (max-width: 760px) {
+  body { overflow: auto; }
+  #app { display: flex; flex-direction: column; height: auto; min-height: 100%; overflow: visible; }
+  #mapwrap { position: relative; height: 56vh; min-height: 300px; flex: none; overflow: hidden; }
+  #map { position: absolute; }
+  #top { left: max(10px, env(safe-area-inset-left, 0px)); right: max(10px, env(safe-area-inset-right, 0px)); top: max(10px, env(safe-area-inset-top, 0px)); justify-content: space-between; }
+  .clock { font-size: 17px; padding: 4px 10px; }
+  #region button { padding: 6px 10px; font-size: 13px; }
+  #zoomctl { left: max(10px, env(safe-area-inset-left, 0px)); bottom: 10px; grid-auto-flow: column; }
+  #zoomctl .grp { grid-auto-flow: column; }
+  #zoomctl button { width: 38px; height: 38px; }
+  #legend { right: max(10px, env(safe-area-inset-right, 0px)); bottom: 10px; min-width: 0; }
+  #legend .card-head { display: none; }
+  #legend ul { padding: 5px 7px; gap: 1px; }
+  #legend li { font-size: 10.5px; gap: 5px; }
+  #legend .r { min-width: 0; }
+  #legend .d { display: none; }
+  #legend i { width: 10px; height: 10px; }
+  #tabs { position: static; flex-direction: row; justify-content: center; margin: 10px max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px)); }
+  #tabs button { width: 100%; height: 38px; }
+  #side { position: static; width: auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 10px 24px; }
+  .scroll { overflow: visible; }
+  #mapwrap { order: 0; } #banner { order: 1; } #tabs { order: 2; } #side { order: 3; }
+  #banner { position: static; transform: none; margin: 10px max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px)); max-width: none; }
+}
+@media (min-width: 761px) { #mapwrap { position: absolute; inset: 0; } }
+</style>
+
+<div id="app">
+  <div id="mapwrap">
+    <svg id="map" role="img" aria-label="地震地图">
+      <defs>
+        <radialGradient id="oceanGrad" cx="60%" cy="45%" r="80%">
+          <stop offset="0" stop-color="#1e2a3e"></stop>
+          <stop offset="1" stop-color="#0e131b"></stop>
+        </radialGradient>
+      </defs>
+      <rect id="ocean" width="100%" height="100%" fill="url(#oceanGrad)"></rect>
+      <clipPath id="landClip"></clipPath>
+      <g id="zoomLayer"><g id="gOthers"></g><g id="gCounties"></g><g id="gCells" clip-path="url(#landClip)"></g><g id="gLines"></g></g>
+      <g id="overlay"><g id="gDots"></g><g id="gCities"></g><g id="gBadges"></g><g id="gEpi"></g></g>
+    </svg>
+
+    <div id="top">
+      <div class="clock" id="clock"><span id="clockTime">----/--/-- --:--:--</span><small id="clockLbl">连接中</small></div>
+      <div class="seg" id="region" role="group" aria-label="地区">
+        <button type="button" id="rg-ca" data-region="ca" aria-pressed="true">加州</button>
+        <button type="button" id="rg-la" data-region="la" aria-pressed="false">洛杉矶</button>
+        <button type="button" id="rg-bay" data-region="bay" aria-pressed="false">湾区</button>
+      </div>
+    </div>
+
+    <div id="zoomctl">
+      <div class="grp">
+        <button type="button" id="zin" aria-label="放大"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 4v16M4 12h16"/></svg></button>
+        <button type="button" id="zout" aria-label="缩小"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 12h16"/></svg></button>
+      </div>
+      <div class="grp">
+        <button type="button" id="zfit" aria-label="复位地图"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5M8 8l3 3M16 8l-3 3M8 16l3-3M16 16l-3-3"/></svg></button>
+      </div>
+    </div>
+
+    <div id="legend" aria-live="off">
+      <div class="card-head" id="legendTitle">推定烈度</div>
+      <ul id="legendList"></ul>
+    </div>
+  </div>
+
+  <nav id="tabs" role="tablist" aria-label="视图">
+    <button type="button" role="tab" id="tab-info" aria-selected="true" aria-controls="pane-info" title="地震情报">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.2v.1" stroke-linecap="round" stroke-width="2.4"/></svg>
+    </button>
+    <button type="button" role="tab" id="tab-act" aria-selected="false" aria-controls="pane-act" title="地震活动">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 13h4l2-6 4 12 3-9 2 3h5"/></svg>
+      <span class="dot" id="actDot" hidden></span>
+    </button>
+    <button type="button" role="tab" id="tab-set" aria-selected="false" aria-controls="pane-set" title="设置">
+      <svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-1.7-1L15 3.4h-4l-.4 2.6a7.4 7.4 0 0 0-1.7 1l-2.4-1-2 3.4L6.6 11a7.6 7.6 0 0 0 0 2l-2 1.6 2 3.4 2.4-1c.5.4 1.1.8 1.7 1l.4 2.6h4l.4-2.6c.6-.2 1.2-.6 1.7-1l2.4 1 2-3.4zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>
+    </button>
+  </nav>
+
+  <div id="side">
+    <!-- info -->
+    <section class="tabpane" id="pane-info" role="tabpanel" aria-labelledby="tab-info">
+      <div class="card">
+        <div class="card-head" id="infoHead"><span class="ico">i</span><span id="infoTitle">最新地震情报</span></div>
+        <div class="card-body" id="infoBody">
+          <div class="maxbox" id="maxbox" style="background:#2a3346">
+            <div class="lbl" id="maxLbl">最大烈度<small id="maxSrc">—</small></div>
+            <div class="val" id="maxVal">—</div>
+          </div>
+          <div class="when" id="eqWhen">正在读取数据…</div>
+          <div class="where"><b id="eqPlace">—</b><span id="eqDir"></span></div>
+          <div class="rows">
+            <div class="row"><span class="k">震级</span><span class="v" id="eqMag">—</span><span class="bar" id="eqMagBar"></span></div>
+            <div class="row"><span class="k">深度</span><span class="v" id="eqDepth">—</span><span class="bar" id="eqDepthBar"></span></div>
+          </div>
+          <div class="pill" id="eqTsu">—</div>
+          <div class="src"><span id="eqSrc">资料：USGS</span><a id="eqLink" href="https://earthquake.usgs.gov/earthquakes/map/" target="_blank" rel="noopener">USGS 详情 ↗</a></div>
+        </div>
+      </div>
+      <div class="card grow">
+        <div class="card-head">地震履历</div>
+        <div class="scroll"><ul class="hist" id="histList"></ul></div>
+      </div>
+    </section>
+
+    <!-- activity -->
+    <section class="tabpane" id="pane-act" role="tabpanel" aria-labelledby="tab-act" hidden>
+      <div class="card">
+        <div class="card-head" id="actTitle">地震活动</div>
+        <div class="card-body">
+          <div class="stats">
+            <div><b id="stN">—</b><span>次数</span></div>
+            <div><b id="st3">—</b><span>M3.0 以上</span></div>
+            <div><b id="stMax">—</b><span>最大震级</span></div>
+          </div>
+          <svg id="chart" role="img" aria-label="震级随时间分布"></svg>
+        </div>
+      </div>
+      <div class="card grow">
+        <div class="card-head">全部地震 <span id="actCount" style="font-weight:400;font-size:12px;color:var(--fg-dim)"></span></div>
+        <div class="scroll"><ul class="hist" id="actList"></ul></div>
+      </div>
+    </section>
+
+    <!-- settings -->
+    <section class="tabpane" id="pane-set" role="tabpanel" aria-labelledby="tab-set" hidden>
+      <div class="card">
+        <div class="card-head">设置</div>
+        <div class="card-body set">
+          <div><label class="t">地区</label>
+            <div class="seg" id="setRegion" role="group" aria-label="地区">
+              <button type="button" id="sr-ca" data-region="ca" aria-pressed="true">加州全境</button>
+              <button type="button" id="sr-la" data-region="la" aria-pressed="false">洛杉矶周边</button>
+              <button type="button" id="sr-bay" data-region="bay" aria-pressed="false">旧金山湾区</button>
+            </div></div>
+          <div><label class="t">最小震级</label>
+            <div class="seg" id="setMag" role="group" aria-label="最小震级"></div></div>
+          <div><label class="t">时间范围</label>
+            <div class="seg" id="setRange" role="group" aria-label="时间范围">
+              <button type="button" id="rr-1" data-v="1">24 小时</button>
+              <button type="button" id="rr-7" data-v="7">7 天</button>
+              <button type="button" id="rr-30" data-v="30">30 天</button>
+            </div></div>
+          <div><label class="t">时间显示</label>
+            <div class="seg" id="setTz" role="group" aria-label="时间显示">
+              <button type="button" id="tz-pt" data-v="pt">太平洋时间</button>
+              <button type="button" id="tz-local" data-v="local">本机时间</button>
+            </div></div>
+          <label class="toggle" for="optFollow">有新地震时自动显示<input type="checkbox" id="optFollow" checked></label>
+          <label class="toggle" for="optSound">新地震提示音<input type="checkbox" id="optSound"></label>
+          <label class="toggle" for="optNotify">系统通知（页面在后台也弹出）<input type="checkbox" id="optNotify"></label>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head">说明</div>
+        <div class="card-body note" id="aboutNote">
+          <p style="margin:0 0 8px">地震资料来自 <a href="https://earthquake.usgs.gov/earthquakes/map/" target="_blank" rel="noopener">USGS</a>，每 15 秒检查一次新地震，每 60 秒完整刷新。通常在地震发生后几分钟内出现。</p>
+          <p style="margin:0 0 8px">最大烈度优先使用 USGS ShakeMap 的修正麦加利烈度（MMI）。地图按城市划分区域，每块是离该城市最近的范围（不是官方市界）。没有 ShakeMap 时，地图颜色和数字是用 Atkinson &amp; Wald (2007) 加州公式根据震级、距离、深度估算的，只供参考。</p>
+          <p style="margin:0">本页不是地震预警。要在摇晃前收到警报，请安装加州官方的 <a href="https://myshake.berkeley.edu/" target="_blank" rel="noopener">MyShake</a> App。海啸信息以 <a href="https://www.tsunami.gov/" target="_blank" rel="noopener">tsunami.gov</a> 为准。</p>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div id="banner" role="status" hidden><span id="bannerText"></span><button type="button" id="bannerClose" aria-label="关闭提示">×</button></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/topojson/3.0.2/topojson.min.js"></script>
+<script>
+const GEO = {"type":"Topology","bbox":[-124.55417836738366,14.545961655749451,-86.70146701467014,49.00068691035909],"transform":{"scale":[0.000757069368441639,0.0006891082872579379],"translate":[-124.55417836738366,14.545961655749451]},"objects":{"counties":{"type":"GeometryCollection","geometries":[{"type":"Polygon","arcs":[[0,1,2,3,4]],"id":"06069","properties":{"name":"San Benito"}},{"type":"Polygon","arcs":[[5,6,7,8,9,10]],"id":"06089","properties":{"name":"Shasta"}},{"type":"Polygon","arcs":[[11,12,13,14,15]],"id":"06091","properties":{"name":"Sierra"}},{"type":"Polygon","arcs":[[16,17,18,19,20,21,-4,22]],"id":"06019","properties":{"name":"Fresno"}},{"type":"Polygon","arcs":[[23,24,25,26,27]],"id":"06005","properties":{"name":"Amador"}},{"type":"Polygon","arcs":[[28,29,-24,30,31]],"id":"06017","properties":{"name":"El Dorado"}},{"type":"Polygon","arcs":[[32,-5,-22,33,34,35]],"id":"06053","properties":{"name":"Monterey"}},{"type":"Polygon","arcs":[[36,37,38,39,40,41,42]],"id":"06071","properties":{"name":"San Bernardino"}},{"type":"Polygon","arcs":[[43,44,45,46,47,-10]],"id":"06103","properties":{"name":"Tehama"}},{"type":"Polygon","arcs":[[-15,48,49,50]],"id":"06057","properties":{"name":"Nevada"}},{"type":"Polygon","arcs":[[51,52,53,54,55,56]],"id":"06109","properties":{"name":"Tuolumne"}},{"type":"MultiPolygon","arcs":[[[57]],[[58]],[[59]],[[60]],[[61,62,63,64]]],"id":"06083","properties":{"name":"Santa Barbara"}},{"type":"Polygon","arcs":[[65,-11,-48,66,67]],"id":"06105","properties":{"name":"Trinity"}},{"type":"Polygon","arcs":[[68,69,70,-56,71,72]],"id":"06099","properties":{"name":"Stanislaus"}},{"type":"Polygon","arcs":[[73,74,75,76,77]],"id":"06011","properties":{"name":"Colusa"}},{"type":"Polygon","arcs":[[-25,-30,78,79,-52,80]],"id":"06003","properties":{"name":"Alpine"}},{"type":"Polygon","arcs":[[81,82,-6,-66,83,84]],"id":"06093","properties":{"name":"Siskiyou"}},{"type":"Polygon","arcs":[[85,-85,86,87]],"id":"06015","properties":{"name":"Del Norte"}},{"type":"Polygon","arcs":[[88,89,-38,90,91,-19]],"id":"06027","properties":{"name":"Inyo"}},{"type":"Polygon","arcs":[[92,-27,93,-70,94,95]],"id":"06077","properties":{"name":"San Joaquin"}},{"type":"Polygon","arcs":[[96,97,98,99]],"id":"06025","properties":{"name":"Imperial"}},{"type":"Polygon","arcs":[[-81,-57,-71,-94,-26]],"id":"06009","properties":{"name":"Calaveras"}},{"type":"Polygon","arcs":[[100,101,102,-75,103,-45]],"id":"06007","properties":{"name":"Butte"}},{"type":"Polygon","arcs":[[104,105,-54,106,-17]],"id":"06039","properties":{"name":"Madera"}},{"type":"MultiPolygon","arcs":[[[107]],[[-64,108,109,110]],[[111]]],"id":"06111","properties":{"name":"Ventura"}},{"type":"Polygon","arcs":[[112,-42,113,114,115]],"id":"06059","properties":{"name":"Orange"}},{"type":"Polygon","arcs":[[116,117,-91,-37,118,-109,-63,119]],"id":"06029","properties":{"name":"Kern"}},{"type":"Polygon","arcs":[[120,121,-96,122,123]],"id":"06013","properties":{"name":"Contra Costa"}},{"type":"Polygon","arcs":[[-21,124,-117,125,-34]],"id":"06031","properties":{"name":"Kings"}},{"type":"Polygon","arcs":[[126,-67,-47,127,128,129,130]],"id":"06045","properties":{"name":"Mendocino"}},{"type":"Polygon","arcs":[[-130,131,132,133,134,135,136]],"id":"06097","properties":{"name":"Sonoma"}},{"type":"Polygon","arcs":[[-102,137,-16,-51,138,139]],"id":"06115","properties":{"name":"Yuba"}},{"type":"Polygon","arcs":[[-72,140,-105,-23,-3,141]],"id":"06047","properties":{"name":"Merced"}},{"type":"Polygon","arcs":[[-92,-118,-125,-20]],"id":"06107","properties":{"name":"Tulare"}},{"type":"Polygon","arcs":[[142,143,144,-31,-28,-93,-122,145]],"id":"06067","properties":{"name":"Sacramento"}},{"type":"Polygon","arcs":[[146,147,-146,-121,148,-134]],"id":"06095","properties":{"name":"Solano"}},{"type":"MultiPolygon","arcs":[[[149,-150,150]],[[151,152]]],"id":"06075","properties":{"name":"San Francisco"}},{"type":"Polygon","arcs":[[-106,-141,-55]],"id":"06043","properties":{"name":"Mariposa"}},{"type":"MultiPolygon","arcs":[[[-136,153]]],"id":"06041","properties":{"name":"Marin"}},{"type":"Polygon","arcs":[[-103,-140,154,-144,155,-76]],"id":"06101","properties":{"name":"Sutter"}},{"type":"Polygon","arcs":[[156,157,-13,158,-8]],"id":"06035","properties":{"name":"Lassen"}},{"type":"Polygon","arcs":[[159,-97,160,-114,-41]],"id":"06065","properties":{"name":"Riverside"}},{"type":"Polygon","arcs":[[-9,-159,-12,-138,-101,-44]],"id":"06063","properties":{"name":"Plumas"}},{"type":"Polygon","arcs":[[161,162,-73,-142,-2,163,164]],"id":"06085","properties":{"name":"Santa Clara"}},{"type":"Polygon","arcs":[[-139,-50,165,-32,-145,-155]],"id":"06061","properties":{"name":"Placer"}},{"type":"Polygon","arcs":[[-35,-126,-120,-62,166]],"id":"06079","properties":{"name":"San Luis Obispo"}},{"type":"Polygon","arcs":[[-152,167,-165,168,169]],"id":"06081","properties":{"name":"San Mateo"}},{"type":"Polygon","arcs":[[-80,170,-89,-18,-107,-53]],"id":"06051","properties":{"name":"Mono"}},{"type":"Polygon","arcs":[[-115,-161,-100,171]],"id":"06073","properties":{"name":"San Diego"}},{"type":"Polygon","arcs":[[172,173,-147,-133]],"id":"06055","properties":{"name":"Napa"}},{"type":"Polygon","arcs":[[-123,-95,-69,-163,174,-150,175]],"id":"06001","properties":{"name":"Alameda"}},{"type":"Polygon","arcs":[[-77,-156,-143,-148,-174,176]],"id":"06113","properties":{"name":"Yolo"}},{"type":"Polygon","arcs":[[177,-78,-177,-173,-132,-129]],"id":"06033","properties":{"name":"Lake"}},{"type":"MultiPolygon","arcs":[[[178]],[[179]],[[-119,-43,-113,180,-110]]],"id":"06037","properties":{"name":"Los Angeles"}},{"type":"Polygon","arcs":[[-46,-104,-74,-178,-128]],"id":"06021","properties":{"name":"Glenn"}},{"type":"Polygon","arcs":[[-164,-1,-33,181,-169]],"id":"06087","properties":{"name":"Santa Cruz"}},{"type":"Polygon","arcs":[[-87,-84,-68,-127,182]],"id":"06023","properties":{"name":"Humboldt"}},{"type":"Polygon","arcs":[[183,184,-157,-7,-83]],"id":"06049","properties":{"name":"Modoc"}}]},"others":{"type":"GeometryCollection","geometries":[{"type":"MultiPolygon","arcs":[[[185,-98,-160,-40,186,187]]],"id":"04","properties":{"name":"Arizona"}},{"type":"MultiPolygon","arcs":[[[188,189,190,191]]],"id":"16","properties":{"name":"Idaho"}},{"type":"MultiPolygon","arcs":[[[-188,192,-191,193]]],"id":"49","properties":{"name":"Utah"}},{"type":"MultiPolygon","arcs":[[[-189,194,-184,-82,-86,195]]],"id":"41","properties":{"name":"Oregon"}},{"type":"MultiPolygon","arcs":[[[-171,-79,-29,-166,-49,-14,-158,-185,-195,-192,-193,-187,-39,-90]]],"id":"32","properties":{"name":"Nevada"}},{"type":"MultiPolygon","arcs":[[[196]],[[197]],[[198]],[[199]],[[200]],[[201]],[[202]],[[203]],[[204]],[[205]],[[206]],[[207]],[[208]],[[209]],[[210]],[[211]],[[212]],[[213]],[[214]],[[215]],[[216]],[[217]],[[218]],[[219]],[[220]],[[221]],[[222]],[[223]],[[224]],[[225]],[[226]],[[227]],[[228]],[[229]],[[230]],[[231]],[[232]],[[233]],[[234]],[[235]],[[236]],[[237]],[[238]],[[239]],[[240]],[[241]],[[242]],[[243]],[[244]],[[245]],[[246]]],"id":"MX","properties":{"name":"Mexico"}}]}},"arcs":[[[3845,32430],[19,26],[62,-18]],[[3926,32438],[28,-3],[95,125],[47,7],[48,-39],[265,0]],[[4409,32528],[-24,-50],[48,-18],[76,-113],[275,-122],[19,-18]],[[4803,32207],[417,-365],[9,-232],[-85,-19],[-24,-69]],[[5120,31522],[-90,62],[38,-74],[14,-81],[-71,-1],[-137,130],[-81,23],[-38,-48],[-42,25],[-67,-27],[-5,52],[-47,63],[-204,180],[-14,41],[-95,-5],[24,38],[-43,38],[10,81],[-57,66],[-138,42],[-23,40],[42,15],[-33,58],[-57,12],[-99,96],[-34,13],[-28,69]],[[2717,38653],[1389,2]],[[4106,38655],[151,1]],[[4257,38656],[0,-404],[15,0],[-10,-668]],[[4262,37584],[-223,0]],[[4039,37584],[-199,-15],[-52,26],[-62,-24],[-156,9],[-119,-40],[-90,16],[-166,-41],[-279,-38],[-152,6],[-81,21],[-175,-90],[-128,53],[-137,-31],[-24,7],[-57,-60],[-90,8],[-104,-37]],[[1968,37354],[-5,70],[61,48],[38,73],[124,41],[75,86],[57,9],[43,62],[90,24],[-14,81],[-57,86],[62,55],[-19,25],[80,64],[-9,59],[80,93],[5,118],[100,71],[19,96],[66,15],[19,90],[-66,33]],[[4684,36415],[76,46],[24,101],[80,51],[76,-48],[33,-48],[48,13],[95,-59],[56,41],[650,1]],[[5822,36513],[171,3],[19,19]],[[6012,36535],[0,-402]],[[6012,36133],[-659,1],[-43,25],[-28,74],[-43,13],[-119,-7],[-85,-83],[-76,-34],[-261,-37],[-33,-31]],[[4665,36054],[-14,179],[-33,33],[42,31],[24,118]],[[5300,32648],[43,-53],[76,-140],[-5,-70],[114,-76],[0,-37],[185,-22],[199,81],[66,-15],[57,37],[57,-10],[76,36],[95,-12],[28,66],[76,73],[-9,35],[52,50],[43,6],[23,48],[43,-21],[19,63],[57,-6],[33,56],[-38,15],[19,42],[81,-8],[9,-42],[71,78],[57,-20],[76,86],[-10,151],[29,56],[384,339]],[[7306,33434],[62,-41],[80,-10],[86,-109],[71,19],[28,-37]],[[7633,33256],[19,-40],[-33,-71],[9,-74],[114,-51],[33,-62],[-23,-40],[52,-131],[66,-3],[85,-40],[124,-81],[23,-91],[72,-140],[0,-80],[-34,-10],[43,-129]],[[8183,32213],[-825,-3],[0,-124],[-422,5],[-5,-126],[-208,3],[-142,-126]],[[6581,31842],[-124,-101],[-9,17],[-100,-21],[-9,-21],[-270,-1],[0,-318],[-470,-399]],[[5599,30998],[-57,82],[-99,8],[-62,60],[-147,89],[-14,44],[-62,9],[-28,82],[57,56],[-71,70],[4,24]],[[4803,32207],[346,309],[85,-1],[-9,67],[75,66]],[[4660,34773],[114,30],[19,-20],[109,58],[105,-2],[180,-73],[132,9],[200,51],[85,2],[104,72],[29,48],[99,22],[19,77],[67,9]],[[5922,35056],[0,-281]],[[5922,34775],[-109,-22],[-62,9],[-104,-37],[-138,-20],[-43,18],[-56,-39],[-53,1],[-38,-36],[-113,-47],[-24,-65],[-232,-85],[-119,-96],[-133,7]],[[4698,34363],[-38,108]],[[4660,34471],[0,302]],[[6012,35584],[4,-98],[124,-96]],[[6140,35390],[38,-92],[-114,-136],[-142,-106]],[[4660,34773],[-123,303],[-28,-8]],[[4509,35068],[52,107],[0,44],[52,44],[28,101],[133,30],[0,38],[109,-15],[62,70],[109,5],[114,-86],[90,-44],[80,24],[57,50],[48,92],[256,-7],[76,11],[52,52],[185,0]],[[3622,32368],[33,50],[114,50],[76,-38]],[[5599,30998],[52,-1],[48,-59],[-24,-30],[47,-37],[10,-44]],[[5732,30827],[-1190,6],[-304,3]],[[4238,30836],[-90,87],[-66,44],[-28,123],[-24,44],[-95,36],[-71,130],[-119,117],[-156,80],[-52,56],[-38,99],[5,53],[-53,126],[10,114],[-52,20],[47,93],[86,-48],[42,38],[33,76],[38,175],[-33,69]],[[9098,29425],[47,-2],[0,913],[-4,292],[23,42],[-47,0],[24,42],[0,126]],[[9141,30838],[2508,-5],[0,23],[114,1]],[[11763,30857],[312,-268],[1029,-905]],[[13104,29684],[-5,-183],[76,-71],[34,-86],[109,-79],[123,-298],[-10,-72],[62,-9],[147,-125],[66,-23],[52,-68],[5,-61],[-118,-81],[-5,-23],[-81,-26],[-47,-50],[-128,-48],[-19,-35]],[[13365,28346],[-1162,-2],[0,-64],[-1578,-1],[-555,1],[0,-42],[-375,-1],[-14,21],[-194,1],[-5,21],[-242,-1],[0,-65],[-66,-25],[-5,-67],[-57,-1],[-23,-78]],[[9089,28043],[-147,110]],[[8942,28153],[-24,43],[47,68],[48,-2],[71,210],[42,179],[-28,390],[0,384]],[[4039,37584],[34,-136],[118,-16],[52,-45],[-47,-16],[38,-33],[-24,-92],[-52,-31],[-43,6],[0,-63]],[[4115,37158],[-19,-43],[-76,-31],[-99,0],[-14,-62],[-53,-46],[-14,-64],[-76,2],[-57,-66],[-4,-46],[-71,-32],[-318,-1],[-33,-63],[33,-62]],[[3314,36644],[-1181,1]],[[2133,36645],[-28,67],[14,91],[38,14],[-19,89]],[[2138,36906],[-23,30],[-10,147],[-38,66],[24,60],[-10,79],[-95,39],[-18,27]],[[6012,36133],[-5,-187]],[[6007,35946],[-844,-3],[-109,-38],[-100,-80],[-71,-39],[-14,-37],[-52,-15],[-95,-87],[-14,-49],[-67,-91],[-85,-4],[-43,39],[-66,-36],[-123,31]],[[4324,35537],[0,284],[19,61],[61,14],[19,50],[105,92],[57,21],[80,-5]],[[5988,34664],[180,-112],[109,66],[67,23],[71,-10],[-5,-65],[80,-56]],[[6490,34510],[-9,-64],[57,-67],[-33,-58],[151,-87],[24,25],[66,-83],[24,22],[100,-40],[61,-78],[-19,-90],[24,-35],[119,-66],[-5,-65],[19,-87],[-90,-80]],[[6979,33657],[-52,56]],[[6927,33713],[-90,90],[-67,38],[-85,-4],[-48,43],[-61,4],[-38,-55],[-62,-27],[0,-28],[-128,-65],[-85,-26],[-71,23],[-95,-14],[-114,70],[-76,23],[-61,-67],[-71,20],[-5,-36],[-71,-9],[-29,-43],[-109,-12],[48,-89],[-29,-22],[-80,49],[4,-72]],[[5504,33504],[-350,288]],[[5154,33792],[28,42],[123,94],[29,51],[-34,20],[34,42],[66,14],[14,41],[152,192],[109,162],[138,148],[175,66]],[[7259,27492],[37,9],[5,-51],[-52,9],[10,33]],[[6121,28343],[85,-9],[62,-28],[71,7],[90,-54],[90,-5],[33,49],[95,-25],[-52,-54],[-133,-14],[-81,-38],[-199,30],[-4,76],[-57,65]],[[5689,28233],[105,10],[42,26],[62,-10],[61,24],[0,-60],[86,-16],[5,-60],[-195,-67],[-76,46],[-90,107]],[[5424,28285],[76,21],[28,35],[28,-43],[62,-33],[-99,-7],[-95,27]],[[5158,29645],[33,-16],[162,41],[90,-7],[180,-111],[5,52],[-57,82],[99,33],[67,-6],[38,23],[19,55],[109,55],[151,-82],[57,4],[95,-40],[33,-35],[109,-48],[100,-2],[76,-33],[104,-77],[85,5]],[[6713,29538],[38,0]],[[6751,29538],[0,-634],[-5,-86],[-42,-40]],[[6704,28778],[-104,52],[-152,5],[-76,-30],[-85,31],[-105,-12],[-175,75],[-109,0],[-71,18],[-209,-8],[-227,-28],[-5,39],[-62,82],[-76,37],[-57,-4],[-28,39],[62,179],[-53,74],[38,149],[-80,67],[28,102]],[[1512,38650],[147,-56],[71,-93],[157,-1],[99,-53],[24,-52],[81,12],[47,-29],[48,49],[-29,57],[-61,31],[19,94],[80,74],[123,8],[100,78],[81,43],[18,38],[81,23],[47,41],[86,-55],[-33,-67],[-5,-106],[24,-33]],[[2138,36906],[-806,-2],[0,37]],[[1332,36941],[0,1003],[5,59],[-43,178],[-61,102],[76,31],[90,-47],[61,39],[0,35],[52,76],[-23,61],[-38,11],[33,117],[28,44]],[[4073,33284],[0,-1]],[[4073,33283],[303,264],[128,79],[114,47],[38,-14],[42,28],[100,-33],[-5,494]],[[4793,34148],[67,-71],[294,-285]],[[5504,33504],[-787,-339],[24,-79],[-346,-307]],[[4395,32779],[-71,71],[-62,-25],[-38,27],[-47,-53],[-33,91],[-52,56],[-5,49],[71,40],[-24,70],[19,33],[-61,20],[-19,40],[0,86]],[[2399,36043],[796,3],[0,42],[166,-1],[0,-44],[157,0]],[[3518,36043],[-24,-116]],[[3494,35927],[-52,-92],[28,-60],[-23,-27],[76,-156],[52,-3],[33,-56],[5,-63],[-24,-93]],[[3589,35377],[-664,-1]],[[2925,35376],[-90,56],[-9,84],[-105,50],[-9,97],[33,76],[-52,51],[-76,-8],[-142,50],[-100,68],[-23,38],[47,105]],[[6140,35390],[422,-319]],[[6562,35071],[-38,-69],[-5,-90],[99,-152],[-23,-128],[-81,-25],[19,-40],[-43,-57]],[[5988,34664],[-66,20],[0,91]],[[1370,39841],[223,-2],[265,15],[133,-10],[545,2],[176,7],[280,-2],[1114,-16]],[[4106,39835],[-14,-68],[0,-252],[9,0],[0,-503],[5,-357]],[[1512,38650],[-38,68],[-47,202],[-38,24],[-208,-1]],[[1181,38943],[61,93],[-52,135],[-52,27],[14,50],[-47,4],[42,72],[34,119],[-24,28],[5,74],[-38,41],[71,52],[9,39],[52,-6],[53,31],[61,139]],[[450,39838],[735,-5],[185,8]],[[1181,38943],[-147,-2],[0,121],[-389,2]],[[645,39064],[-19,119],[-71,160],[-38,120],[-43,-5],[-80,67],[47,92],[24,137],[-15,84]],[[7633,33256],[1247,3]],[[8880,33259],[877,-716],[1209,-1008],[797,-678]],[[9141,30838],[-384,2],[0,-17],[-109,4]],[[8648,30827],[4,107],[29,7],[-14,111],[-34,24],[15,43],[-34,27],[-23,103],[-24,26],[14,88],[-57,73],[-33,134],[33,55],[-75,71],[18,49],[-90,16],[-42,68],[-5,79],[-57,36],[5,65],[-43,35],[-61,93],[42,20],[-33,56]],[[3930,34172],[-9,37],[66,46],[10,61],[61,88],[71,1],[24,-34],[85,-5],[100,35],[62,-11],[66,16],[142,64],[52,1]],[[4698,34363],[76,-200],[19,-15]],[[4073,33283],[-43,65],[-71,24],[0,397]],[[3959,33769],[28,49],[-57,16],[29,103],[-33,75],[33,48],[-38,27],[9,85]],[[11189,27398],[848,3],[1077,8]],[[13114,27409],[-24,-25],[-109,-16],[38,-64],[-43,-81],[71,-51],[-9,-177],[-33,-83],[66,-85],[14,21],[62,-31],[33,16],[81,-14],[42,-133],[24,-33],[-5,-98],[-85,-79],[9,-49],[-118,-33],[-114,16],[-24,-38]],[[12990,26372],[-986,-75],[-844,-71]],[[11160,26226],[0,662],[34,0],[-5,510]],[[4115,37158],[48,0],[-5,-53],[52,-42],[-71,-102],[14,-84],[-5,-126],[72,-24],[9,-42],[90,-65],[100,-117],[52,-21],[42,-84],[81,-45]],[[4594,36353],[-43,-43],[-56,-18],[-10,-52],[-109,11],[0,-20],[-85,9],[-10,-62],[-33,-23],[5,-51],[-52,-88],[-43,-37],[-90,-8],[-14,-24],[-105,-17],[-61,20],[-19,-34]],[[3869,35916],[-5,14],[-370,-3]],[[3518,36043],[28,96],[-9,87],[28,40],[-185,-5],[-9,35],[19,125],[-10,40],[71,38],[-23,56],[-33,-1],[-81,90]],[[5300,32648],[86,77],[327,97],[161,5],[71,23]],[[5945,32850],[384,340],[147,1],[0,62],[48,1],[0,48],[42,0],[0,96],[361,315]],[[6979,33657],[71,-36],[24,32],[99,-3],[76,-73],[43,-78],[14,-65]],[[6765,28273],[38,-21],[53,17],[0,-37],[-81,-5],[-43,26],[33,20]],[[6751,29538],[81,0],[0,-31],[137,0],[48,-31],[0,-64],[351,-2],[0,-31],[123,0]],[[7491,29379],[303,-679],[29,-118],[-48,-7],[0,-100],[-161,0],[-199,-135],[-5,-43]],[[7410,28297],[-189,77],[-57,2],[-114,66],[-81,176],[-47,13],[-218,147]],[[6571,27185],[66,8],[95,-43],[38,-39],[-61,-19],[-95,26],[-43,67]],[[8505,27858],[29,22],[9,65],[76,102],[71,48],[0,57],[252,1]],[[9089,28043],[123,-147],[57,-17],[4,-69],[76,-10],[86,-64],[-133,-181],[5,-43]],[[9307,27512],[0,-51],[-95,-22],[-19,-97]],[[9193,27342],[-48,62],[-71,46],[-42,-2],[-90,118],[-124,74],[-66,18],[-95,71],[-85,83],[-67,46]],[[5760,30827],[868,0]],[[6628,30827],[1531,1],[408,3],[81,-4]],[[9098,29425],[-1569,-8],[-38,-38]],[[6713,29538],[0,256],[-23,21],[-95,-6],[9,134],[-147,-7],[0,127],[-189,1],[0,127],[-95,0],[0,128],[-152,1],[-47,86],[-71,40],[0,128],[-143,-1],[0,254]],[[3020,34122],[109,-9],[57,-32],[109,45],[100,7],[75,-30],[86,28]],[[3556,34131],[38,-50],[57,-19],[71,13],[71,49],[28,50],[109,-2]],[[3959,33769],[-526,-141],[-76,40],[19,24],[-62,51],[-175,26],[-62,90],[-62,40],[-57,-13]],[[2958,33886],[-85,12],[-66,84],[38,-11],[42,33],[0,49],[90,-2],[43,71]],[[6581,31842],[61,0],[-5,-126],[72,-1],[0,-191],[-72,0],[-9,-191],[0,-506]],[[5760,30827],[-28,0]],[[702,36939],[630,2]],[[2133,36645],[0,-73],[34,0],[28,-56],[10,-187]],[[2205,36329],[-5,-75],[-62,-18],[-118,3],[-52,-21],[-15,-140],[48,-104],[28,-21],[0,-63],[29,-61],[-67,-90],[-42,0],[-19,-148],[38,-10],[9,-64],[38,-35],[57,0],[19,-93],[28,-48],[171,-72]],[[2290,35269],[-346,4],[-71,-19],[0,-45],[-308,-4],[0,-42],[-171,2],[-48,-15]],[[1346,35150],[-156,125],[-114,145],[67,97],[-5,52],[-142,311],[-34,131],[15,123],[61,165],[-23,64],[0,81],[-67,115],[-19,135],[-76,45],[-28,68],[-123,132]],[[2290,35269],[95,-66],[76,-136],[56,-6],[29,-56]],[[2546,35005],[-24,-101],[33,-55],[100,-59],[19,-73],[62,-25],[-19,-41],[66,-65],[-14,-18],[85,-91],[-14,-33],[47,-50],[24,-78],[-28,-52],[-48,-2]],[[2835,34262],[14,-20]],[[2849,34242],[-57,-36],[-66,-12]],[[2726,34194],[-104,112],[-105,-8],[-123,37],[-223,166],[-75,-6],[-48,-30]],[[2048,34465],[-80,9],[-5,83],[-81,132],[-95,64],[-66,23],[-104,80],[-176,220],[-95,74]],[[4594,36353],[90,62]],[[4324,35537],[-33,26],[-81,-30],[-62,-52]],[[4148,35481],[-99,-6],[-71,-29],[-43,-77],[-47,202],[33,46],[-43,134],[5,68],[-29,47],[15,50]],[[5504,33504],[143,-255],[19,-83],[109,-159],[4,-43],[124,-62],[42,-52]],[[4409,32528],[-38,32],[0,61],[48,62],[-48,32],[24,64]],[[3911,34490],[95,68],[-14,100],[38,17],[-5,42],[-47,11],[-14,53],[37,8],[19,118],[-56,4],[-15,56],[-38,3],[-52,61],[38,72]],[[3897,35103],[157,-1]],[[4054,35102],[455,-34]],[[3556,34131],[85,-8],[71,39],[43,-3],[33,108],[95,52],[28,171]],[[2835,34262],[280,-2],[-24,37],[29,48],[-34,71],[38,14],[-23,63],[189,0],[-33,100],[-52,65],[33,122]],[[3238,34780],[62,6],[57,-42],[94,65],[110,7],[94,-22],[62,21],[62,-15],[0,-308],[132,-2]],[[3020,34122],[-43,66],[-128,54]],[[2935,33724],[4,-3]],[[2935,33724],[0,0]],[[2859,33612],[-147,0]],[[2712,33612],[-19,105],[66,35],[76,10],[29,-30],[33,-110],[-38,-10]],[[2726,34194],[10,-55],[-24,-57],[71,-63],[-57,-32],[-19,-55],[90,-69],[-33,-18],[-52,36],[33,-88],[-71,-20],[-43,47],[-123,76],[-62,-15],[-109,84],[-47,66],[-81,41],[-76,10],[-94,-41],[66,158],[14,60],[-57,115],[34,25],[-48,66]],[[4148,35481],[0,-101],[-75,-1],[0,-252],[-19,-25]],[[3897,35103],[14,40],[-123,0],[-47,59],[0,68],[-38,30],[-43,-21],[-43,29],[15,56],[-43,13]],[[4257,38656],[1759,0]],[[6016,38656],[0,-630],[5,-42],[0,-942],[-5,-490],[-4,-17]],[[5822,36513],[52,126],[0,211],[-76,42],[-47,65],[-14,106],[-48,31],[-123,11],[-90,46],[-62,85],[-38,0],[-33,62],[-90,23],[0,31],[-62,0],[-37,32],[-147,12],[-43,-55],[-100,-53],[0,-61],[-76,-11],[-23,42],[-76,0],[-76,52],[0,275],[-351,-1]],[[13365,28346],[0,-74],[-133,-145],[33,-25],[10,-69],[-29,-7],[-4,-64],[33,-79],[9,-93],[-38,-15],[-19,-137],[19,-57],[-42,-30],[-86,-108],[-4,-34]],[[11189,27398],[-1252,1],[-275,7],[-5,25],[-170,60],[9,21],[-189,0]],[[3229,33261],[85,-10]],[[3314,33251],[128,12],[28,-20],[76,42],[527,-1]],[[3926,32438],[0,28],[-86,20],[-147,170],[-137,80],[-38,1],[-133,56],[-52,67],[-76,48],[-85,91]],[[3172,32999],[-52,47],[-15,61],[19,104],[105,50]],[[6007,35946],[5,-362]],[[5158,29645],[24,126],[-5,90],[-85,70],[-67,9],[-14,-27],[-128,69],[-52,60],[48,163],[-10,62],[-52,66],[-128,18],[-128,127],[-85,126],[-114,31],[-81,82],[-5,57],[-38,62]],[[2859,33612],[47,-135],[-9,-33],[128,-29],[128,-100],[38,7],[38,-61]],[[3172,32999],[0,-102],[-119,0],[0,-37],[-99,-5],[33,-116]],[[2987,32739],[-57,15],[-10,39],[-80,75],[-19,77],[24,161],[-57,111],[-10,65],[-57,17],[-28,41],[-5,80],[33,99],[-9,93]],[[6562,35071],[569,-434],[94,-77],[299,-227],[569,-448],[787,-626]],[[11160,26226],[-1346,-122],[-14,122],[-43,77],[-38,25],[-66,-29],[-10,171],[-38,51],[43,76],[-43,201],[-61,158],[-43,68],[-190,240],[-118,78]],[[2546,35005],[213,53],[90,144],[34,20],[-29,68]],[[2854,35290],[57,-42],[81,6],[85,-203],[76,-65],[52,-104],[33,-102]],[[3314,33251],[-28,46],[-57,23],[-48,109],[-33,136],[-100,67],[-9,57],[-100,32]],[[2935,33724],[42,90],[-19,72]],[[2854,35290],[-38,57],[24,32],[85,-3]],[[2205,36329],[199,1],[4,-190],[-9,-97]],[[7861,27474],[75,-7],[133,-66],[100,-27],[5,-31],[75,-76],[-23,-54],[-62,31],[-123,9],[-29,44],[0,92],[-94,20],[-57,65]],[[7856,26824],[43,5],[104,-146],[190,-162],[-100,-22],[-81,55],[-61,89],[-67,149],[-28,32]],[[8505,27858],[-80,30],[-10,-59],[-99,-29],[-86,18],[-47,31],[-71,7],[-19,48],[43,42],[4,54],[-66,144],[-52,80],[-81,63],[-166,1],[-104,-10],[-76,-45],[-66,47],[-119,17]],[[3622,32368],[-66,117],[-57,54],[-48,13],[-42,-34],[-176,2],[-132,85],[-114,134]],[[702,36939],[-76,41],[0,54],[-38,54],[-104,40],[-233,188],[19,78],[-19,88],[-61,92],[42,122],[67,136],[199,330],[52,119],[33,148],[-57,46],[-4,121],[18,3],[53,123],[42,211],[10,131]],[[4106,39835],[540,-5],[209,2],[725,-2],[436,3]],[[6016,39833],[0,-1177]],[[20486,32582],[0,-2108],[-5,-295],[5,-37],[0,-1070],[-5,-842],[0,-3870],[-303,2],[-2375,-2],[-384,136],[-1318,457],[-1006,335],[-483,170],[-1745,587],[24,82],[-24,22],[5,74],[38,20],[80,129]],[[13104,29684],[29,118],[-48,28],[100,53],[0,90],[-43,222],[-28,81],[-52,59],[-19,72],[28,45],[0,128],[-43,48],[15,48],[-34,39],[15,64],[-24,73],[19,70],[43,30],[-48,38],[-57,121],[19,54],[-33,100],[119,38],[42,37],[24,-18],[57,31],[80,-1],[10,-31],[114,24],[61,-4],[86,-89],[-10,-35],[100,-63],[114,13],[113,229],[24,18],[5,287],[-10,339],[0,545]],[[13872,32585],[2001,0],[1569,1],[1133,4],[29,-9],[1882,1]],[[9942,39840],[0,2624],[9,74],[53,30],[0,51],[56,101],[5,54],[-52,39],[-5,53],[57,21],[48,77],[-5,39],[-85,21],[-10,66],[-95,-15],[-76,74],[-90,-31],[-66,62],[43,51],[-72,86],[38,45],[-14,82],[86,60],[47,82],[38,121],[66,116],[152,61],[38,79],[47,42],[43,85],[-33,72],[14,64],[85,81],[10,40],[61,50],[72,253],[113,187],[48,28],[5,69],[113,135],[-33,67],[-62,61],[0,66],[-75,60],[-90,2],[-48,59],[-85,-6],[-43,58],[-85,69],[-76,133]],[[10089,45638],[-52,116],[-33,14],[80,116],[-57,50],[0,78],[-38,68],[-80,63],[19,120],[0,1017],[-5,192],[0,1141],[9,472],[0,550],[5,362],[1299,2],[0,-723],[-4,-415],[4,-347],[185,-190],[71,-27],[38,-109],[38,7],[33,-58],[62,-30],[-10,-79],[57,-68],[-61,-40],[-10,-43],[52,-6],[24,-71],[76,-9],[-14,-27],[-105,-10],[-56,-45],[52,2],[223,-108],[33,-67],[151,-56],[114,-13],[43,-51],[-10,-47],[53,-9],[23,-46],[57,-16],[81,-68],[90,-102],[28,-75],[62,1],[95,-74],[-19,-89],[76,-73],[161,-73],[-29,-68],[29,-21],[118,58],[71,-43],[-28,-49],[66,-59],[62,17],[104,-19],[19,26],[124,29],[37,-13],[15,-72],[-48,-153],[-57,-4],[34,-86],[-62,-81],[-5,-145],[-61,-30],[28,-37],[5,-99],[-90,-8],[-10,-61],[81,-42],[-43,-72],[19,-67],[90,-34],[-28,-61],[61,-67],[-33,-55],[-118,-1],[-86,-111],[90,-93],[-4,-59],[-86,-47],[38,-44],[-28,-60],[128,-6],[61,-75],[67,-28],[24,-45],[113,53],[15,72],[61,-15],[90,33],[90,102],[71,43],[-9,51],[43,17],[57,-26],[61,-62],[-9,-32],[57,3],[71,-32],[-34,-118],[91,0],[4,-57],[-28,-38],[28,-71],[38,-24],[-9,-87],[66,-67],[5,-44],[114,-91],[33,-91],[80,-18],[-9,-33],[90,-49],[19,-76],[-9,-68],[-67,-16],[52,-121],[133,-66],[19,-50],[123,55],[152,-73],[85,-136],[24,-62],[-43,-60],[100,-101],[-24,-42],[29,-66],[71,-50],[85,-30],[52,-55],[43,28],[-29,66],[72,89],[80,29],[81,-27],[156,-3],[52,-30],[38,25],[114,-47],[38,56],[10,76],[42,0],[43,44],[76,-9],[57,-44],[66,10],[38,-27],[99,37],[48,-16],[62,31],[104,10],[61,-78],[143,50],[14,23],[114,-16],[42,20],[152,-32],[-71,79],[76,122],[-19,43],[90,2],[47,60],[71,-40],[133,-146],[-9,-53],[114,-74],[28,-61],[100,-28],[-5,-175],[5,-537],[0,-439],[4,-262],[0,-1129],[-4,-303],[0,-743]],[[17841,39843],[-607,-4],[-797,-2],[-109,4],[-1067,-3],[-1085,-15],[-290,7]],[[13886,39830],[-734,2],[-275,11],[-309,-9],[-1754,0],[-872,6]],[[13872,32585],[0,876],[5,235],[-5,339],[5,217],[-5,614],[5,152],[0,2090],[5,167],[0,783],[4,331],[0,1441]],[[17841,39843],[4,-612],[-4,-846],[1071,-3],[313,3],[1256,4],[0,-490],[-4,-235],[0,-2315],[-10,-270],[0,-644],[24,-177],[0,-904],[-5,-66],[0,-706]],[[9942,39840],[-1546,-5],[-659,-7],[-1574,9],[-147,-4]],[[450,39838],[-99,68],[-71,69],[-33,86],[9,41],[-66,101],[9,40],[-33,78],[-10,158],[62,183],[-33,133],[-81,109],[-52,2],[-52,153],[100,166],[56,170],[0,65],[43,99],[29,124],[-29,52],[81,66],[38,54],[76,164],[47,159],[81,366],[23,137],[33,311],[0,151],[48,240],[-5,86],[33,230],[0,114],[-23,49],[37,113],[57,283],[38,146],[19,196],[-14,82],[14,136],[-19,86],[24,30],[24,219],[-5,95],[-52,51],[19,31],[0,181],[-33,56],[75,45],[5,136],[-90,241],[128,-99],[67,-17],[-15,47],[109,13],[34,21],[52,-35],[57,38],[71,0],[94,64],[100,12],[62,-56],[-5,-68],[90,-53],[109,-1],[152,64],[66,-5],[280,-149],[33,-76],[85,-101],[5,-71],[33,-89],[-14,-59],[33,-42],[10,-181],[156,-67],[218,-44],[52,-24],[81,18],[62,-40],[109,0],[85,42],[109,9],[237,96],[76,63],[71,20],[100,-18],[137,15],[142,30],[109,-40],[138,11],[161,-50],[43,-93],[66,5],[90,62],[161,5],[38,-23],[76,45],[223,64],[48,31],[80,14],[142,-76],[105,7],[161,33],[95,6],[52,52],[133,34],[94,40],[176,33],[261,30],[61,71],[67,29],[113,-27],[71,17],[233,31],[80,-17],[90,7],[133,53],[52,45],[1333,1],[1403,-8]],[[36214,16572],[-38,-199],[14,-56],[-14,-98],[-124,-323],[-76,-160],[-186,-306],[-256,-963],[-86,-735],[-10,-294],[-42,-54],[-5,-169],[19,39],[19,137],[14,-51],[-28,-294],[-19,-140],[-15,-260],[34,-419],[-67,-237],[-76,-111],[-33,10],[28,-59],[-47,-105],[9,-54],[43,20],[-5,61],[29,37],[5,-79],[-29,-117],[43,-147],[14,-135],[43,-125],[5,-179],[14,-51],[200,-378],[133,-164],[123,-110],[96,-64],[33,-61],[0,-59],[-38,-147],[-67,-113],[-28,-98],[-19,101],[-53,137],[43,44],[67,7],[24,69],[-10,49],[-143,120],[-190,245],[-38,150],[-33,24],[-110,201],[62,-162],[19,-181],[43,-220],[128,-253],[62,-37],[38,25],[15,-44],[-10,-91],[133,-282],[76,-218],[95,-186],[96,-169],[23,-74],[-28,-29],[66,-135],[153,-191],[123,-95],[19,-57],[148,-174],[80,-71],[43,-71],[48,-37],[57,-98],[85,-105],[86,-142],[95,-133],[48,-139],[14,-128],[43,-169],[66,-107],[-14,-57],[38,-132],[157,-145],[52,3],[62,-174],[33,-54],[119,-47],[19,-103],[43,-98],[105,-107],[123,-49],[0,-49],[-95,68],[-71,22],[-48,49],[-57,-7],[100,-59],[100,-93],[-81,10],[19,-62],[105,40],[166,-49],[81,-59],[24,19],[-52,37],[-157,71],[-10,62],[90,-72],[110,-41],[114,-22],[176,-5],[204,7],[48,-17],[162,-122],[61,-84],[257,-44],[53,-59],[66,-157],[119,-129],[62,-140],[66,-42],[86,-24],[147,34],[195,32],[162,61],[100,25],[47,34],[148,49],[-24,-71],[109,15],[53,36],[-15,32],[39,37],[71,22],[38,-32],[85,17],[34,64],[-19,39],[-248,-110],[-61,-42],[-34,10],[76,52],[248,95],[199,32],[186,-5],[195,7],[-29,-95],[76,17],[-9,-71],[52,76],[-66,39],[47,34],[214,5],[110,30],[128,100],[43,76],[47,-51],[29,-179],[9,154],[-42,115],[114,10],[271,71],[147,8],[304,36],[153,-14],[104,-91],[-14,-56],[-86,12],[10,32],[-95,-10],[24,-29],[-67,12],[10,-61],[190,-79],[-100,83],[-10,45],[62,-32],[29,12],[33,-96],[52,-14],[15,-40],[-43,-63],[76,-69],[-14,93],[57,-19],[-48,56],[10,25],[152,-62],[119,-10],[119,30],[-48,10],[48,61],[142,69],[86,19],[38,71],[66,-2],[91,51],[-38,8],[-114,-47],[42,110],[-23,89],[-53,29],[-57,-22],[-62,61],[43,69],[95,44],[76,66],[-9,24],[-90,-73],[-86,-44],[-29,-66],[-118,-25],[28,49],[67,54],[199,123],[157,73],[110,103],[85,39],[105,71],[104,140],[72,34],[81,89],[14,46],[19,282],[19,91],[-10,80],[57,138],[195,144],[53,59],[14,132],[-43,96],[15,338],[19,140],[-19,181],[28,123],[10,142],[90,127],[66,196],[-9,49],[-48,-179],[-42,-76],[-10,32],[86,262],[33,47],[152,95],[114,57],[43,39],[157,51],[81,62],[176,63],[142,25],[105,0],[185,34],[253,25],[109,34],[95,-5],[338,81],[204,59],[128,108],[110,22],[100,39],[104,0],[67,-27],[162,22],[57,42],[-110,-40],[62,40],[76,22],[81,-20],[143,-2],[138,-54],[195,-39],[-19,-20],[-162,37],[47,-39],[86,-23],[133,-9],[-52,41],[162,-39],[80,-2],[10,-44],[114,2],[76,-27],[81,3],[43,-20],[119,46],[42,54],[-4,79],[-53,7],[-104,-59],[-110,40],[-95,-62],[-5,30],[67,58],[119,-19],[185,86],[119,-25],[62,-54],[86,-132],[9,-42],[129,-17],[23,-93],[-19,-74],[10,-166],[33,-66],[67,7],[-67,-142],[10,-44],[-53,-22],[-33,-150],[-33,-90],[-91,-135],[-123,-142],[-43,-64],[-147,-105],[-72,-79],[-157,-240],[-33,-88],[-71,-66],[-53,-221],[5,-122],[48,-123],[-62,-169],[-5,76],[48,37],[4,76],[-38,71],[-4,-128],[-67,-105],[-33,22],[-67,-66],[-85,-201],[9,74],[-100,0],[-9,-101],[52,-59],[57,-10],[-19,-90],[71,59],[72,31],[76,-31],[14,31],[71,-19],[5,117],[33,-83],[-23,-125],[-34,-54],[-90,-71],[-14,47],[-105,-47],[-52,-46],[-29,-91],[24,-5],[-38,-95],[67,-30],[95,140],[109,2],[-66,-132],[-19,-137],[-77,-164],[-28,-192],[-48,-176],[-80,-125],[-20,-54],[0,-157],[-19,-29],[-23,-159],[-67,-98],[-33,-111],[-38,-54],[14,130],[-38,-14],[19,51],[-28,71],[-48,15],[-10,71],[-61,12],[-114,61],[-5,44],[47,64],[-9,32],[66,137],[-19,17],[15,125],[-43,128],[-91,-106],[-42,-115],[-5,37],[-67,-5],[-76,-71],[19,-17],[72,54],[14,-30],[-38,-95],[-110,-208],[-28,-15],[-138,10],[-67,-20],[-42,12],[-57,-59],[-29,-132],[-71,-100],[-24,-91],[-90,-61],[4,-42],[-57,-142],[-62,-54],[-28,-71],[-71,-54],[-29,-59],[-71,47],[-19,42],[-43,2],[-90,71],[-110,-42],[-38,-100],[0,-125],[-2030,0],[-352,2],[-33,-22],[-5,-399],[0,-397],[-590,2],[-5,-24],[91,-34],[14,-35],[95,-2],[43,-93],[38,-15],[76,-125],[62,-5],[66,-110],[10,-44],[133,-64],[62,-56],[119,-44],[123,-86],[91,-135],[47,-88],[-19,-91],[48,-17],[-29,-51],[119,9],[91,-85],[104,-18],[19,-73],[-24,-29],[-47,-162],[-38,-69],[43,-22],[-24,-137],[-48,-12],[-665,-3],[-971,0],[-23,-12],[-614,-1120],[5,-76],[171,-235],[-28,-66],[-81,-49],[0,-137],[-48,-125],[43,-192],[-66,-161],[-48,-37],[-81,100],[-100,101],[-418,456],[-167,198],[-19,69],[91,-47],[-43,54],[-81,5],[-76,66],[-81,42],[-19,42],[-105,78],[-123,147],[-38,61],[-38,15],[-319,289],[-24,12],[-223,189],[-133,98],[-248,149],[119,23],[-57,93],[-190,51],[-100,79],[-14,61],[-128,-25],[-110,49],[-90,84],[-52,-5],[4,-93],[-33,-8],[124,-86],[66,-31],[38,9],[-100,40],[162,-20],[62,-39],[-14,-22],[90,-20],[76,-44],[33,-51],[91,-62],[-504,218],[-62,42],[-62,15],[-376,17],[-4,32],[133,51],[52,37],[5,64],[-95,54],[-143,-101],[-43,-51],[-19,58],[48,42],[-72,128],[-33,19],[-66,-22],[-81,-117],[-91,-10],[-42,-84],[223,-49],[119,5],[52,-56],[-71,22],[-100,-5],[-223,-39],[-115,5],[0,-27],[-109,-15],[-95,-95],[-43,-5],[-52,-62],[5,-29],[-67,-39],[-14,-35],[-181,-26],[-119,-67],[-123,-19],[-29,-37],[-242,-66],[-191,-103],[-28,-27],[-148,-78],[-161,0],[-95,17],[-72,-52],[-90,-2],[-166,73],[-219,35],[-110,71],[-123,36],[-53,76],[-19,-5],[-109,69],[-143,47],[-104,14],[-29,-17],[-119,17],[-95,32],[-38,-7],[-133,19],[-28,-19],[-119,24],[-110,67],[-166,122],[-252,145],[119,-30],[-119,66],[-57,-14],[-133,46],[-172,32],[-161,66],[-19,54],[-152,147],[-105,135],[-95,-12],[-10,-27],[-119,32],[-261,88],[-304,83],[-162,25],[-143,-5],[-180,71],[-105,86],[-67,27],[24,49],[-38,24],[-43,-47],[-14,42],[-90,79],[-162,56],[-271,108],[-323,120],[-195,66],[-91,42],[-299,105],[-67,17],[5,56],[-67,69],[-90,56],[-10,35],[-109,61],[-252,103],[19,44],[-76,83],[-71,-5],[-62,62],[-62,22],[-33,105],[-100,74],[-38,83],[-48,61],[-161,86],[-138,59],[-81,-12],[-100,-96],[-152,66],[-404,128],[-195,24],[-371,174],[-119,7],[-143,62],[-24,-3],[-137,57],[-24,-5],[-181,95],[-100,231],[-90,98],[-90,61],[33,39],[-19,37],[-124,127],[-209,155],[-38,39],[-262,139],[-199,74],[33,49],[-29,64],[-76,22],[-71,-49],[-86,71],[-176,41],[-61,35],[-10,36],[-57,30],[-95,0],[9,78],[-23,25],[-86,-30],[-100,57],[-81,73],[-28,98],[-38,17],[-24,84],[0,81],[-38,36],[-48,-2],[-133,118],[-61,76],[-119,196],[-53,51],[-128,208],[-24,71],[-19,199],[-47,39],[-43,81],[-38,17],[-57,137],[19,25],[142,93],[153,7],[42,20],[133,10],[110,103],[14,76],[-66,49],[-34,83],[-66,51],[-67,-41],[-176,49],[76,39],[48,113],[62,80],[61,42],[62,105],[53,-7],[47,52],[0,178],[24,30],[-33,201],[14,66],[62,81],[-19,71],[-62,49],[-24,-20],[-200,128],[-42,44],[-19,59],[-115,230],[-114,181],[-28,133],[9,208],[-9,95],[-100,361],[0,54],[-33,-10],[-15,81],[-42,68],[-110,110],[-57,76],[-105,94],[-38,0],[-247,321],[-76,46],[-124,147],[-61,-7],[-15,73],[-123,258],[-119,88],[-24,54],[-47,34],[-110,130],[-57,19],[-28,99],[-62,80],[-53,133],[-176,193],[-109,71],[-71,69],[-271,189],[-38,66],[-53,24],[-128,113],[-309,191],[5,20],[123,-64],[181,-120],[-10,34],[58,-27],[38,44],[-5,47],[-52,115],[-34,25],[-62,-13],[48,-29],[-90,-61],[-67,63],[-28,-17],[-58,25],[-9,41],[-95,86],[-38,-7],[-86,66],[-33,5],[138,-150],[-100,62],[-128,122],[-15,101],[-57,68],[19,15],[67,-44],[33,29],[-57,84],[10,90],[28,79],[-66,66],[-19,-22],[23,-96],[-14,-130],[-62,-7],[-85,88],[-105,211],[-124,120],[57,-7],[115,-133],[14,-41],[76,-15],[-5,61],[-43,5],[38,57],[38,-49],[124,-37],[14,44],[-138,122],[-57,-17],[-80,91],[-124,-15],[-62,17],[-5,54],[57,-29],[-4,61],[-62,61],[-29,-156],[-24,-13],[10,89],[-71,80],[-138,54],[-133,69],[-105,5],[33,22],[119,-17],[-90,54],[-105,-25],[-19,25],[67,9],[-34,62],[-33,-20],[19,66],[-5,88],[-166,30],[19,-76],[-62,-61],[-33,54],[-62,-5],[-47,-49],[-105,103],[57,63],[90,-5],[29,-49],[14,59],[86,79],[33,68],[10,74],[52,46],[-5,54],[-81,-152],[-147,-73],[-67,-86],[-109,5],[-38,78],[-100,54],[14,-51],[91,-76],[19,-59],[-95,103],[-48,17],[-147,-5],[-48,15],[67,32],[80,-15],[15,83],[-95,69],[-48,-30],[-57,74],[29,149],[-29,67],[0,93],[57,103],[71,83],[15,59],[90,186],[14,-20],[-43,-71],[-9,-112],[81,144],[5,103],[66,7],[29,-39],[-29,-71],[90,-68],[-9,105],[-57,110],[-124,-22],[19,103],[-23,113],[-77,103],[-57,41],[-95,108],[-19,61],[-52,42],[-33,-20],[-29,32],[-33,-49],[43,-12],[-10,-37],[-100,20],[-76,-34],[-138,49],[-119,137],[-19,100],[-95,199],[81,-98],[-33,81],[-14,93],[-86,81],[-62,-3],[-43,-46],[-114,54],[-185,41],[-62,34],[-90,108],[-57,42],[-100,37],[128,2],[-62,64],[0,46],[-38,22],[-71,-12],[-5,74],[-38,22],[0,90],[-52,140],[14,71],[48,15],[14,42],[-33,27],[61,39],[-66,14],[14,57],[-38,29],[38,37],[90,12],[-19,30],[-76,31],[-42,-22],[-43,30],[-114,32],[-143,0],[57,19],[-29,81],[-38,-7],[-4,-64],[-38,-51],[38,-35],[-34,-54],[-42,59],[-62,39],[38,22],[-81,62],[-81,-39],[-147,78],[-67,78],[-38,10],[-66,113],[-43,46],[-10,64],[-47,25],[-24,76],[-57,49],[-29,56],[29,59],[-48,-10],[-309,115],[-71,181],[-209,196],[-38,54],[71,35],[24,-40],[28,30],[-19,42],[-71,-3],[-57,59],[-86,29],[-19,49],[-71,81],[-95,32],[24,20],[-43,127],[28,66],[-33,69],[-48,29],[19,96],[-38,90],[-99,23],[-24,-49],[-105,68],[-9,47],[47,95],[10,64],[-72,49],[0,59],[-99,81],[-48,117],[-48,30],[-23,78],[-57,78],[-24,84],[-38,34],[-81,5],[24,149],[-38,67],[4,183],[-52,89],[-85,31],[19,74],[-34,159],[-152,150],[-76,110],[-48,91],[-66,206],[24,46],[19,147],[-43,152],[19,10],[43,-98],[33,61],[10,181],[-91,89],[-5,-40],[-99,52],[-48,91],[-57,-15],[62,-49],[-423,73],[-10,30],[-86,14],[19,40],[-38,120],[5,44],[-33,46],[-71,49],[-214,96],[-15,24],[-71,-19],[-52,91],[4,-123],[15,-22],[-86,-105],[-171,4],[-171,84],[-53,61],[-218,120],[-119,123],[-124,5],[-90,66],[-62,9],[-67,67],[-118,68],[-77,22],[-57,59],[29,-73],[57,-18],[105,-68],[80,-96],[15,-103],[47,-90],[-57,-81],[-38,-108],[0,-198],[-28,-89],[4,-81],[-14,-220],[24,-47],[66,-56],[-23,-64],[38,-44],[109,-51],[14,-140],[19,-34],[10,-111],[-24,-46],[10,-110],[66,-118],[24,-88],[-5,-189],[-24,-127],[15,-20],[-34,-93],[115,-184],[0,-32],[61,-120],[67,-29],[14,-42],[57,-17],[48,-179],[71,-56],[57,-3],[5,35],[67,-5],[142,-135],[95,-59],[19,-49],[72,-27],[66,-76],[157,-139],[71,-32],[195,-223],[-42,-66],[38,-67],[61,-51],[58,-110],[-38,-54],[28,-57],[-19,-39],[43,-81],[57,3],[-10,54],[72,41],[28,-53],[62,-23],[0,-120],[14,-34],[62,3],[67,53],[33,-4],[57,-94],[-5,-41],[53,-125],[38,-42],[28,-181],[133,-71],[133,29],[77,-49],[-5,-86],[-29,-73],[-4,-69],[114,-127],[-34,-110],[29,-76],[-19,-52],[57,-51],[0,-150],[-14,-44],[80,-83],[10,-74],[81,-66],[62,-81],[147,-49],[171,-105],[43,-78],[33,-165],[133,-188],[-19,-59],[58,-52],[104,-63],[105,-20],[19,-32],[57,-2],[9,-35],[-57,-19],[-38,-113],[57,-61],[29,-64],[47,-22],[62,-71],[10,-66],[-38,-29],[-15,-72],[53,-29],[24,-71],[61,-47],[19,-58],[62,-47],[76,61],[-47,69],[-133,122],[0,76],[-48,167],[43,22],[95,-76],[33,-54],[148,-125],[66,-37],[-14,-171],[28,-42],[143,-44],[-38,-76],[10,-95],[52,-32],[52,-113],[-19,-69],[52,-159],[48,-66],[5,-49],[-34,-51],[10,-59],[-33,-35],[38,-115],[4,-68],[34,-96],[119,-100],[28,-128],[105,-130],[123,-14],[-9,-98],[62,-152],[62,-76],[-19,-52],[57,-105],[-10,-32],[43,-49],[24,-69],[61,-66],[77,-32],[14,-68],[62,-76],[47,-150],[0,-63],[-33,-81],[-48,-42],[-19,-86],[24,-169],[43,-56],[9,-154],[58,-67],[38,-88],[61,-59],[100,-34],[114,-19],[95,2],[-52,-42],[-85,37],[19,-95],[90,9],[57,89],[9,58],[-47,57],[5,108],[47,31],[86,-12],[0,-44],[43,-22],[33,-64],[114,-54],[105,-83],[28,-164],[72,-25],[137,49],[34,-58],[-38,-64],[9,-98],[67,-49],[100,-115],[-19,-71],[42,-147],[271,-128],[10,-81],[57,-66],[0,-233],[-38,-139],[-105,-135],[-57,-39],[-43,0],[-137,-74],[-24,-64],[-95,-44],[-62,-83],[-48,-2],[-14,-35],[-76,-2],[-119,86],[-71,125],[-14,83],[-58,220],[-9,96],[-195,360],[-128,98],[-229,106],[-95,76],[-219,254],[-156,155],[-143,130],[-176,110],[-71,54],[-286,154],[91,-27],[-133,71],[-86,88],[-33,5],[-72,79],[-33,130],[-67,36],[-4,-76],[-48,18],[-90,-3],[57,-44],[-67,-15],[-4,93],[-43,123],[-53,51],[-104,152],[-24,79],[-33,39],[28,-113],[29,-27],[-62,-56],[-52,130],[4,-93],[-52,12],[-9,105],[-38,40],[47,41],[-19,57],[29,29],[-29,69],[-43,-91],[19,-54],[-33,-51],[-19,29],[0,95],[38,74],[14,93],[-28,17],[5,86],[28,78],[52,86],[10,231],[-10,78],[19,34],[-9,111],[9,78],[-14,130],[-19,2],[5,-179],[-14,-120],[-15,8],[10,117],[-10,272],[-33,49],[-86,258],[-57,66],[-71,14],[-66,187],[-77,90],[-52,30],[-76,-39],[-76,56],[-5,42],[-38,-20],[-38,47],[-95,2],[-52,71],[-76,49],[-153,127],[-66,37],[-19,39],[-48,8],[-76,71],[5,73],[-114,157],[33,54],[-62,-7],[-4,-37],[-62,-29],[-29,61],[76,41],[57,62],[15,117],[-53,54],[-38,-44],[-14,-132],[-71,-42],[-15,-105],[-19,-5],[-104,66],[-143,15],[-43,-17],[-52,-108],[-43,-20],[-81,30],[-38,63],[-80,44],[-86,174],[-33,42],[-81,52],[-110,19],[-42,-37],[-76,67],[-19,49],[-67,78],[-86,49],[-76,20],[-66,-10],[-10,-30],[-71,59],[-62,25],[-52,-10],[9,46],[-76,42],[5,127],[-33,118],[-95,64],[-24,39],[-157,66],[-24,-2],[-62,117],[-66,42],[-19,-22],[-38,42],[42,22],[-57,51],[-19,-44],[-42,17],[-24,59],[-67,-2],[-43,63],[-23,91],[-43,42],[38,14],[52,-44],[124,10],[109,-34],[152,-10],[5,-15],[152,-32],[100,20],[43,-20],[85,37],[129,103],[43,2],[14,-56],[-29,-78],[43,-64],[76,-56],[95,-40],[67,-71],[0,-27],[71,74],[-38,54],[162,-49],[52,78],[-19,25],[-128,34],[-57,71],[38,-98],[-114,-27],[-62,110],[0,54],[57,91],[-52,91],[-19,-30],[-72,-27],[-38,-37],[5,84],[190,206],[5,-64],[-48,-56],[62,-111],[19,71],[-43,66],[19,13],[53,-52],[43,62],[-86,24],[-14,103],[71,118],[-14,46],[-76,25],[62,127],[47,167],[-38,41],[5,44],[-57,64],[-62,8],[-19,132],[-129,2],[-4,54],[-95,49],[-34,120],[-28,-10],[-14,79],[-96,100],[-71,-5],[-33,64],[-48,-7],[-14,95],[-38,93],[-76,27],[-24,-24],[-47,132],[-58,10],[-247,267],[-176,59],[-109,15],[-57,88],[-71,59],[-115,39],[-104,91],[-62,-13],[-52,35],[-76,83],[-34,5],[-100,88],[15,108],[-19,98],[-81,81],[-62,2],[33,199],[-28,85],[9,128],[-52,154],[-81,59],[-104,22],[38,32],[9,59],[-62,49],[34,-57],[-43,-71],[19,-73],[-34,0],[-28,117],[-29,57],[24,215],[-9,150],[-38,120],[-53,7],[-90,59],[-100,142],[-114,-2],[38,279],[-43,103],[-152,174],[-57,98],[-52,59],[-76,44],[-105,110],[-5,35],[43,120],[-29,54],[-61,19],[-48,61],[119,-41],[52,68],[15,103],[-86,39],[-24,30],[-81,29],[-19,98],[-95,15],[-47,69],[-15,142],[-47,125],[-33,41],[-100,44],[-124,258],[-9,110],[689,59],[585,46],[385,35],[975,78],[537,47],[-19,-64],[-85,-108],[14,-29],[-38,-108],[52,-20],[1084,-367],[538,-184],[1626,-551],[537,-184],[542,-181],[581,-206],[80,-10],[3686,0],[0,654],[409,-2],[960,0],[34,-3],[841,0],[57,-29],[57,7],[95,-61],[62,-101],[34,-98],[71,-88],[28,-61],[91,-56],[180,-62],[86,-63],[14,-37],[91,-56],[100,-113],[23,-44],[133,-76],[100,-81],[34,-81],[90,-86],[109,-78],[67,-76],[176,-59],[85,-42],[105,-105],[105,-47],[23,-68],[62,-22],[76,-91],[38,-196],[53,-54],[90,-166],[43,-30],[47,-76],[-4,-117],[-24,-81],[33,-172],[52,-71],[24,-81],[62,-66],[48,-122],[4,-52],[86,-61],[33,-52],[124,-76],[109,-14],[72,-61],[23,-52],[72,-71],[47,-22],[62,-66],[171,-69],[190,-24],[10,-59],[138,-88],[152,-27],[105,-108],[138,-83],[42,24],[53,-56],[80,2],[124,-27],[33,17],[24,89],[95,76],[57,98],[53,7],[66,54],[53,15],[-53,66],[19,98],[62,34],[-5,125],[57,132],[134,240],[4,40],[95,14],[72,37],[28,-20],[38,40],[148,-13],[38,103],[71,67],[90,-57],[67,-12],[124,-64],[180,22],[57,-29],[57,22],[124,-25],[214,-29],[67,10],[42,56],[34,-81],[81,35],[71,-52],[57,-110],[86,-39],[-15,-76],[100,36],[24,-56],[-14,-44],[123,-96],[129,-41],[19,-86],[33,-42],[109,-51],[57,-59],[100,-56],[43,-71],[0,-49],[124,-84],[47,-161],[19,-128],[72,-68],[61,-96],[34,-140],[62,-117],[66,-49],[14,-81],[81,-39],[-43,-47],[29,-29],[14,-103],[62,-81],[-9,-52],[33,-51],[71,-25],[10,-53],[161,-76],[38,-86],[91,-150],[66,-24],[-4,-42],[71,-63],[-19,-40],[38,-44],[0,-59],[162,-120],[52,-90],[47,0],[29,-40],[71,15],[110,-100],[-5,-106],[38,-14],[9,-111],[-28,-110],[-33,-39],[47,-20],[43,-54],[29,-78],[-29,-120],[19,-37],[-29,-61],[91,-76],[0,-44],[190,-213],[33,-133],[53,-154],[23,-130],[67,-20],[33,-80],[-24,-69],[119,-42],[114,-2],[48,-37],[124,7],[133,-107],[-5,-40],[86,-44],[76,32],[280,-100],[-9,-44],[47,-5],[53,-71],[104,-52],[95,-17],[62,17],[48,-49],[71,32],[95,-10],[186,10],[42,-34],[119,-8],[72,-36],[38,-64],[142,-103],[53,-5],[28,-54],[38,17],[67,-19],[-10,88],[114,44],[0,25],[172,7]],[[12918,5528],[66,0],[-14,-37],[-62,-7],[10,44]],[[17973,6173],[38,-27],[-5,-79],[-76,-15],[-114,76],[38,96],[47,49],[62,-37],[10,-63]],[[18148,6969],[34,-49],[-53,-56],[19,105]],[[24211,9843],[-4,-54],[-57,13],[14,49],[47,-8]],[[23974,10069],[57,-42],[-34,-52],[-137,72],[42,36],[72,-14]],[[23831,10233],[-29,-81],[-14,29],[-114,57],[-33,83],[19,56],[57,-7],[85,-49],[29,-88]],[[23631,10493],[10,-54],[-43,9],[33,45]],[[19442,14046],[47,-101],[-4,-27],[-81,15],[-48,76],[-47,181],[5,74],[80,-150],[48,-68]],[[17159,14269],[72,-22],[62,-49],[-96,41],[-80,10],[-91,-20],[24,30],[109,10]],[[16907,14369],[38,-76],[43,-32],[-19,-108],[-66,84],[-243,183],[-81,35],[43,17],[138,2],[38,-12],[24,-64],[85,-29]],[[18795,14467],[48,-66],[-34,-34],[-14,-67],[-28,3],[-15,73],[-38,30],[-38,139],[24,32],[95,-110]],[[18286,15308],[57,-62],[72,-14],[52,-40],[5,-85],[57,-111],[-76,-19],[14,29],[-109,86],[-34,108],[-42,12],[4,96]],[[16446,14614],[62,-91],[-48,-4],[-28,71],[-81,78],[52,64],[-52,95],[-67,37],[-61,-22],[-43,27],[38,69],[114,323],[62,240],[24,54],[4,-64],[-47,-117],[-29,-138],[24,-102],[-24,0],[-24,-86],[29,-64],[-38,-7],[-5,-71],[29,-17],[95,-170],[-38,-56],[52,-49]],[[20769,15790],[57,-61],[-24,-15],[-124,66],[-123,10],[-29,30],[152,-3],[91,-27]],[[18215,16033],[-57,73],[33,96],[38,-164],[-14,-5]],[[17797,16618],[-29,-2],[-95,-120],[-33,-150],[-43,20],[28,152],[48,71],[0,96],[95,14],[62,27],[-33,-108]],[[19166,18199],[0,0]],[[18424,18535],[15,19],[85,-46],[-5,-22],[-95,49]],[[12361,20020],[43,-118],[-14,-37],[24,-137],[-38,-49],[4,-115],[-95,19],[-9,42],[-57,37],[-72,-17],[34,61],[123,157],[-33,95],[19,86],[48,30],[23,-54]],[[15400,20507],[48,-7],[142,-118],[-28,-22],[-34,49],[-90,49],[-38,49]],[[15771,20576],[76,12],[5,-88],[-62,7],[-19,69]],[[16218,20640],[-43,-32],[-66,17],[-72,61],[-71,27],[-152,81],[76,49],[52,91],[-19,27],[0,125],[24,115],[57,68],[47,-19],[53,41],[104,10],[24,-39],[-9,-88],[47,-59],[52,-108],[-52,-211],[-47,-78],[-5,-78]],[[15081,21068],[48,-17],[-19,-98],[-109,91],[-43,17],[-95,125],[-138,96],[-57,100],[-43,-2],[-81,127],[-62,61],[0,69],[34,76],[-10,46],[81,13],[104,-81],[110,-160],[-33,-31],[4,-76],[95,-42],[153,12],[14,-90],[0,-143],[47,-93]],[[12903,25043],[100,-56],[76,-108],[-57,29],[-28,-22],[-62,29],[-48,59],[19,69]],[[49167,5785],[14,-63],[-28,-54],[14,117]],[[49248,6084],[19,-22],[-5,-95],[-14,117]],[[43527,6133],[81,30],[19,-37],[-52,-39],[-10,24],[-62,-17],[-90,-110],[-48,-10],[29,51],[-109,-63],[-76,-5],[23,32],[110,44],[123,76],[62,24]],[[49937,8775],[19,-10],[-85,-157],[-62,-59],[-57,-122],[-143,-135],[-33,137],[19,118],[95,162],[52,29],[76,-29],[91,27],[28,39]],[[49999,9654],[-52,64],[4,35],[48,-99]],[[35534,10510],[52,-35],[-33,-29],[-34,49],[-28,122],[43,-107]],[[35320,11862],[33,79],[-10,-74],[-23,-5]],[[8324,21105],[43,-108],[-10,-144],[-33,-44],[-43,9],[-19,57],[-4,98],[-72,100],[-14,69],[14,49],[81,54],[52,-8],[-38,-41],[43,-91]],[[14939,17672],[90,-5],[52,-81],[-171,64],[29,22]],[[46085,11355],[-42,69],[52,41],[5,37],[-48,81],[-104,27],[52,54],[95,-61],[62,-118],[-34,-118],[-38,-12]],[[18448,14928],[0,0]],[[11624,15104],[0,0]],[[18282,15614],[33,5],[-43,-71],[10,66]],[[16441,15874],[15,-42],[-29,-250],[-9,64],[28,193],[-5,35]],[[17825,16187],[29,20],[33,-52],[-19,-39],[-43,71]],[[17564,16349],[0,0]],[[17526,16805],[0,0]],[[16456,18397],[9,52],[57,-61],[-28,-57],[-38,66]],[[16727,18696],[0,0]],[[12352,19368],[52,-35],[-19,-26],[-33,61]],[[17392,19478],[0,0]],[[11834,19985],[0,0]],[[14577,21112],[0,0]],[[13389,22406],[0,0]],[[11149,23146],[0,0]],[[9641,25940],[0,0]]]};
+const CITIES = {"ca":[["洛杉矶",34.0522,-118.2437,3971883],["圣地亚哥",32.7157,-117.1647,1394928],["圣何塞",37.3394,-121.895,1026908],["旧金山",37.7749,-122.4194,864816],["弗雷斯诺",36.7477,-119.7724,520052],["萨克拉门托",38.5816,-121.4944,490712],["长滩",33.767,-118.1892,474140],["奥克兰",37.8044,-122.2708,419267],["贝克斯菲尔德",35.3733,-119.0187,373640],["阿纳海姆",33.8353,-117.9145,350742],["圣安娜",33.7456,-117.8678,335400],["河滨",33.9534,-117.3962,322424],["斯托克顿",37.9577,-121.2908,305658],["丘拉维斯塔",32.6401,-117.0842,265757],["尔湾",33.6695,-117.8231,256927],["弗里蒙特",37.5483,-121.9886,232206],["圣贝纳迪诺",34.1083,-117.2898,216108],["莫德斯托",37.6391,-120.9969,211266],["丰塔纳",34.0922,-117.4351,207460],["奥克斯纳德",34.1975,-119.177,207254],["莫雷诺谷",33.9375,-117.2306,204198],["亨廷顿海滩",33.6603,-117.9992,201899],["格伦代尔",34.1425,-118.2551,201020],["圣克拉丽塔",34.3917,-118.5426,182371],["欧申赛德",33.1959,-117.3795,175691],["兰乔库卡蒙加",34.1064,-117.5931,175236],["圣罗莎",38.4405,-122.7144,174972],["埃尔克格罗夫",38.4088,-121.3716,166913],["科罗纳",33.8753,-117.5664,164226],["兰卡斯特",34.698,-118.1367,161103],["棕榈谷",34.5794,-118.1165,158351],["海沃德",37.6688,-122.0808,158289],["萨利纳斯",36.6777,-121.6555,157380],["波莫纳",34.0553,-117.7523,153266],["森尼韦尔",37.3688,-122.0363,151754],["埃斯孔迪多",33.1192,-117.0864,151451],["托伦斯",33.8359,-118.3406,148475],["帕萨迪纳",34.1478,-118.1445,142250],["罗斯维尔",38.7521,-121.288,130269],["维塞利亚",36.3302,-119.2921,130104],["千橡市",34.1706,-118.8376,129339],["康科德",37.978,-122.0311,128667],["西米谷",34.2694,-118.7815,126788],["维克多维尔",34.5361,-117.2912,122225],["瓦列霍",38.1041,-122.2566,121253],["费尔菲尔德",38.2494,-122.04,112970],["特曼库拉",33.4936,-117.1484,112011],["圣玛丽亚",34.953,-120.4357,105093],["圣马特奥",37.563,-122.3255,103536],["圣塔芭芭拉",34.4208,-119.6982,91842],["雷丁",40.5865,-122.3917,91582],["奇科",39.7285,-121.8375,90316],["利弗莫尔",37.6819,-121.768,88126],["印第奥",33.7207,-116.2168,87533],["梅尼菲",33.7283,-117.1464,87174],["特雷西",37.7399,-121.4262,87075],["默塞德",37.3022,-120.483,82436],["尤巴城",39.1405,-121.6169,66941],["圣克莱门特",33.427,-117.612,65526],["圣克鲁兹",36.9741,-122.0308,64220],["马德拉",36.9613,-120.0607,64208],["佩塔卢马",38.2324,-122.6367,60438],["圣拉斐尔",37.9735,-122.5311,59162],["布伦特伍德",37.9319,-121.6958,58968],["伍德兰",38.6785,-121.7733,58567],["波特维尔",36.0652,-119.0168,56058],["汉福德",36.3274,-119.6457,55659],["沃森维尔",36.9102,-121.7569,53628],["德拉诺",35.7688,-119.2471,52733],["棕榈泉",33.8303,-116.5453,47371],["圣路易斯奥比斯波",35.2828,-120.6596,47339],["隆波克",34.6392,-120.4579,44164],["埃尔森特罗",32.792,-115.5631,43956],["摩根山",37.1305,-121.6544,42948],["霍利斯特",36.8524,-121.4016,37462],["洛斯巴诺斯",37.0583,-120.8499,37457],["班宁",33.9256,-116.8764,30945],["里奇克莱斯特",35.6225,-117.6709,28780],["帕索罗布尔斯",35.6266,-120.691,27157],["尤里卡",40.8021,-124.1637,27017],["二十九棕榈",34.1356,-116.0542,26025],["里德利",36.5963,-119.4504,25569],["Soledad",36.4247,-121.3263,25003],["巴斯托高地",34.8697,-117.0562,24202],["Corcoran",36.098,-119.5604,22477],["南太浩湖",38.9332,-119.9844,21706],["尤卡谷",34.1142,-116.4322,21600],["阿尔文",35.2091,-118.8284,20876],["Lakeside",32.8573,-116.9223,20648],["Dixon",38.4455,-121.8233,19390],["布莱斯",33.6103,-114.5964,19208],["Chowchilla",37.123,-120.2602,18510],["沙夫特",35.5005,-119.2718,18336],["Cameron Park",38.6688,-120.9872,18228],["科灵加",36.1397,-120.3602,16564],["Truckee",39.328,-120.1833,16299],["奥罗维尔",39.5139,-121.5578,16260],["尤凯亚",39.1502,-123.2078,15917],["Pacific Grove",36.6177,-121.9166,15674],["苏珊维尔",40.4163,-120.653,15247],["克利尔莱克",38.9582,-122.6264,15182],["Kerman",36.7236,-120.0599,14475],["Phelan",34.4261,-117.5723,14304],["雷德布拉夫",40.1785,-122.2358,14131],["奥本",38.8966,-121.0769,13953],["金城",36.2127,-121.126,13902],["阿夫纳尔",36.0041,-120.129,13301],["加州城",35.1258,-117.9859,13277],["特哈查皮",35.1322,-118.449,13021],["格拉斯瓦利",39.2191,-121.0611,12944],["洛杉矶湖",34.6125,-117.8281,12328],["Big Bear City",34.2611,-116.845,12304],["Mendota",36.7536,-120.3816,11430],["Magalia",39.8121,-121.5783,11310],["Newman",37.3138,-121.0208,10899],["Delhi",37.4322,-120.7785,10755],["塔夫特",35.1425,-119.4565,9495],["Fort Irwin",35.2627,-116.6847,8845],["Cloverdale",38.8055,-123.0172,8811],["Rio Vista",38.1639,-121.6958,8348],["猛犸湖",37.6486,-118.9721,7946],["奥海",34.4481,-119.2429,7627],["伊里卡",41.7354,-122.6345,7597],["Orland",39.7474,-122.1964,7550],["Lemoore Station",36.2633,-119.9048,7438],["Calipatria",33.1256,-115.5142,7424],["布拉格堡",39.4457,-123.8053,7289],["Alta Sierra",35.7313,-118.5539,7047],["Ione",38.3527,-120.9327,7000],["Oasis",33.4659,-116.0989,6890],["Pollock Pines",38.7616,-120.5861,6871],["新月城",41.7559,-124.2018,6774],["Willows",39.5243,-122.1936,6069],["Cambria",35.5641,-121.0807,6032],["Colusa",39.2143,-122.0094,5935],["Solvang",34.5958,-120.1376,5741],["尼德尔斯",34.8481,-114.6141,4984],["Yosemite Lakes",37.1911,-119.7726,4952],["Willits",39.4096,-123.3556,4861],["索诺拉",37.9841,-120.3821,4818],["Lakeport",39.0429,-122.9158,4807],["Guerneville",38.5019,-122.9961,4534],["Rancho Calaveras",38.1274,-120.8583,4489],["Del Mar",32.9595,-117.2653,4351],["Arnold",38.2555,-120.351,3843],["毕晓普",37.3635,-118.3951,3806],["阿瓦隆",33.3428,-118.3278,3799],["Weaverville",40.731,-122.942,3600],["Borrego Springs",33.2559,-116.375,3429],["Rio Dell",40.4993,-124.1064,3387],["Mount Shasta",41.3102,-122.3123,3296],["Lockeford",38.1635,-121.1499,3233],["Squaw Valley",36.7402,-119.2468,3162],["Burney",40.8824,-121.6608,3154],["Angwin",38.5757,-122.45,3051],["Anza",33.555,-116.6736,3014],["Frazier Park",34.8228,-118.9448,2691],["Campo",32.6065,-116.4689,2684],["Weldon",35.6658,-118.2904,2642],["Alturas",41.4871,-120.5435,2594],["East Quincy",39.9341,-120.898,2489],["Buckhorn",38.4522,-120.5285,2429],["Lost Hills",35.6163,-119.6943,2412],["Auberry",37.0808,-119.4854,2369],["Loma Rica",39.3118,-121.4177,2368],["Hayfork",40.5543,-123.1831,2368],["Shingletown",40.4924,-121.8892,2283],["Boron",34.9994,-117.6498,2253],["Three Rivers",36.4388,-118.9045,2182],["Mariposa",37.4849,-119.9663,2173],["Chester",40.3063,-121.2319,2144],["孤松镇",36.6063,-118.0646,2035]],"la":[["洛杉矶",34.0522,-118.2437,3971883],["长滩",33.767,-118.1892,474140],["阿纳海姆",33.8353,-117.9145,350742],["圣安娜",33.7456,-117.8678,335400],["河滨",33.9534,-117.3962,322424],["尔湾",33.6695,-117.8231,256927],["圣贝纳迪诺",34.1083,-117.2898,216108],["丰塔纳",34.0922,-117.4351,207460],["奥克斯纳德",34.1975,-119.177,207254],["莫雷诺谷",33.9375,-117.2306,204198],["亨廷顿海滩",33.6603,-117.9992,201899],["格伦代尔",34.1425,-118.2551,201020],["圣克拉丽塔",34.3917,-118.5426,182371],["欧申赛德",33.1959,-117.3795,175691],["园林市",33.7739,-117.9415,175393],["兰乔库卡蒙加",34.1064,-117.5931,175236],["安大略",34.0633,-117.6509,171214],["好莱坞",34.0983,-118.3267,167664],["科罗纳",33.8753,-117.5664,164226],["兰卡斯特",34.698,-118.1367,161103],["棕榈谷",34.5794,-118.1165,158351],["波莫纳",34.0553,-117.7523,153266],["埃斯孔迪多",33.1192,-117.0864,151451],["托伦斯",33.8359,-118.3406,148475],["瓦伦西亚",34.4436,-118.6095,148456],["帕萨迪纳",34.1478,-118.1445,142250],["橙市",33.7878,-117.8531,140992],["富勒顿",33.8703,-117.9253,140847],["范奈斯",34.1867,-118.449,136443],["千橡市",34.1706,-118.8376,129339],["西米谷",34.2694,-118.7815,126788],["东洛杉矶",34.0239,-118.172,126496],["韩国城",34.0578,-118.3009,124281],["维克多维尔",34.5361,-117.2912,122225],["艾尔蒙地",34.0686,-118.0276,116732],["唐尼",33.94,-118.1326,114219],["卡尔斯巴德",33.1581,-117.3506,113453],["科斯塔梅萨",33.6411,-117.9187,113204],["特曼库拉",33.4936,-117.1484,112011],["英格尔伍德",33.9617,-118.3531,111666],["穆列塔",33.5539,-117.2139,109830],["西科维纳",34.0686,-117.939,108484],["诺沃克",33.9022,-118.0817,107140],["伯班克",34.1808,-118.309,105319],["环球城",34.1389,-118.3534,105000],["里亚托",34.1064,-117.3703,103132],["维斯塔",33.2,-117.2425,100890],["康普顿",33.8959,-118.2201,98462],["米慎维耶荷",33.6,-117.672,97156],["文图拉",34.2783,-119.2932,96769],["南门市",33.9547,-118.212,96401],["赫斯珀里亚",34.4264,-117.3009,93295],["卡森",33.8314,-118.282,93281],["圣莫尼卡",34.0194,-118.4912,93220],["圣马科斯",33.1434,-117.1661,92931],["西敏市",33.7592,-118.0067,92114],["圣塔芭芭拉",34.4208,-119.6982,91842],["霍桑",33.9164,-118.3526,88451],["印第奥",33.7207,-116.2168,87533],["惠蒂尔",33.9792,-118.0328,87438],["梅尼菲",33.7283,-117.1464,87174],["奇诺",34.0122,-117.6889,85595],["阿罕布拉",34.0953,-118.127,85551],["赫米特",33.7476,-116.9731,83861],["布埃纳帕克",33.8675,-117.9981,83270],["森林湖",33.647,-117.6892,82492],["莱克伍德",33.8536,-118.134,81611],["塔斯廷",33.7458,-117.8262,80583],["圣佩德罗",33.7358,-118.2923,78405],["奇诺岗",33.9938,-117.7589,78309],["北好莱坞",34.1722,-118.379,77848],["阿普兰",34.0975,-117.6484,76443],["佩里斯",33.7825,-117.2287,74971],["苹果谷",34.5008,-117.1859,72174],["雷德兰兹",34.0556,-117.1825,71035],["伍德兰希尔斯",34.1683,-118.6059,70000],["北岭",34.2283,-118.5367,68469],["雷东多海滩",33.8492,-118.3884,68166],["约巴林达",33.8886,-117.8131,67973],["卡马里奥",34.2164,-119.0376,67608],["拉古纳尼格尔",33.5225,-117.7075,65806],["圣克莱门特",33.427,-117.612,65526],["皮科里韦拉",33.9831,-118.0967,64218],["恩西尼塔斯",33.037,-117.292,62930],["拉哈布拉",33.932,-117.9462,62131],["埃尔西诺湖",33.6681,-117.3273,61981],["蒙特利公园",34.0625,-118.1228,61468],["卡诺加公园",34.2011,-118.5981,60578],["加迪纳",33.8884,-118.309,60447],["伊斯特维尔",33.9636,-117.5642,59039],["阿卡迪亚",34.1397,-118.0353,58408],["芳泉谷",33.7092,-117.9537,56987],["海兰",34.1283,-117.2087,54854],["大教堂城",33.7797,-116.4653,53826],["尤凯帕",34.0336,-117.0431,53328],["格伦多拉",34.1361,-117.8653,52009],["棕榈沙漠",33.7225,-116.377,51869],["兰乔圣玛格丽塔",33.6409,-117.6031,49324],["赛普里斯",33.817,-118.0373,49290],["棕榈泉",33.8303,-116.5453,47371],["博蒙特",33.9295,-116.9772,43811],["兰乔帕洛斯弗迪斯",33.7445,-118.387,42732],["拉昆塔",33.6634,-116.31,40476],["卡尔弗城",34.0211,-118.3965,39717],["摩尔帕克",34.2856,-118.882,36104],["怀尔德马",33.5989,-117.28,35632],["阿德兰托",34.5828,-117.4092,33166],["班宁",33.9256,-116.8764,30945],["戈利塔",34.4358,-119.8276,30944],["圣保拉",34.3542,-119.0593,30546],["福尔布鲁克",33.3764,-117.2511,30534],["核桃市",34.0203,-117.8653,30237],["沙漠温泉",33.9617,-116.5035,28335],["图洪加",34.2522,-118.2884,26527],["二十九棕榈",34.1356,-116.0542,26025],["圣费尔南多",34.282,-118.439,24931],["海豹滩",33.7414,-118.1048,24619],["巴斯托高地",34.8697,-117.0562,24202],["洛马林达",34.0483,-117.2612,24045],["拉古纳海滩",33.5423,-117.7831,23365],["尤卡谷",34.1142,-116.4322,21600],["阿古拉山",34.1364,-118.7745,20915],["Ramona",33.0417,-116.8681,20292],["拉卡纳达",34.1992,-118.1878,20246],["Glen Avon",34.0117,-117.4848,20199],["Mead Valley",33.8334,-117.2961,18510],["罗萨蒙德",34.8641,-118.1634,18150],["Vincent",34.5005,-118.1165,15922],["菲尔莫尔",34.3992,-118.9181,15548],["Valle Vista",33.7478,-116.8934,14578],["Woodcrest",33.8822,-117.3573,14347],["Phelan",34.4261,-117.5723,14304],["卡平特里亚",34.3989,-119.5185,13727],["加州城",35.1258,-117.9859,13277],["特哈查皮",35.1322,-118.449,13021],["马里布",34.0258,-118.7804,12965],["箭头湖",34.2483,-117.1892,12424],["洛杉矶湖",34.6125,-117.8281,12328],["Big Bear City",34.2611,-116.845,12304],["Sun Village",34.5595,-117.9568,11565],["石英山",34.6453,-118.2181,10912],["Crestline",34.242,-117.2856,10770],["San Diego Country Estates",33.0067,-116.7836,10109],["塔夫特",35.1425,-119.4565,9495],["Valley Center",33.2184,-117.0342,9277],["Oak Hills",34.3831,-117.3813,8879],["Mecca",33.5722,-116.0782,8577],["Topanga",34.0936,-118.6015,8289],["Thousand Palms",33.82,-116.3903,7715],["奥海",34.4481,-119.2429,7627],["阿克顿",34.47,-118.1967,7596],["Garnet",33.902,-116.5456,7543],["Joshua Tree",34.1347,-116.3131,7414],["Bermuda Dunes",33.7428,-116.2892,7282],["Piñon Hills",34.4333,-117.6467,7272],["Oasis",33.4659,-116.0989,6890],["Nuevo",33.8014,-117.1459,6447],["Las Flores",34.0372,-118.6359,6037],["Lucerne Valley",34.4439,-116.9678,5811],["Silver Lakes",34.7456,-117.341,5623],["Camp Pendleton North",33.3147,-117.316,5200],["Bear Valley Springs",35.1591,-118.6284,5172],["Running Springs",34.2078,-117.1092,4862],["Wrightwood",34.3608,-117.6334,4525],["Santa Ynez",34.6144,-120.0799,4418],["莫哈韦",35.0525,-118.174,4238],["Oak View",34.4,-119.3001,4066],["Highgrove",34.0159,-117.3334,3988],["Bonsall",33.2889,-117.2256,3982],["Idyllwild-Pine Cove",33.7443,-116.7259,3874],["Desert Edge",33.9242,-116.4414,3822],["阿瓦隆",33.3428,-118.3278,3799],["Morongo Valley",34.047,-116.5808,3552],["Hidden Meadows",33.2253,-117.1125,3485],["Borrego Springs",33.2559,-116.375,3429],["Agua Dulce",34.4964,-118.3256,3342],["Casa Conejo",34.1836,-118.9434,3249],["Meadowbrook",33.7258,-117.2851,3185],["San Joaquin Hills",33.6117,-117.8367,3176],["Mountain View Acres",34.4967,-117.3489,3130],["Rancho Santa Fe",33.0203,-117.2028,3117],["Anza",33.555,-116.6736,3014],["Vista Santa Rosa",33.6278,-116.2181,2926],["Thermal",33.6403,-116.1394,2865],["Frazier Park",34.8228,-118.9448,2691],["Cabazon",33.9175,-116.7872,2535],["圣地亚哥",32.7157,-117.1647,1394928],["圣何塞",37.3394,-121.895,1026908],["旧金山",37.7749,-122.4194,864816],["弗雷斯诺",36.7477,-119.7724,520052],["萨克拉门托",38.5816,-121.4944,490712],["奥克兰",37.8044,-122.2708,419267],["贝克斯菲尔德",35.3733,-119.0187,373640],["斯托克顿",37.9577,-121.2908,305658],["丘拉维斯塔",32.6401,-117.0842,265757],["弗里蒙特",37.5483,-121.9886,232206],["莫德斯托",37.6391,-120.9969,211266],["圣罗莎",38.4405,-122.7144,174972],["埃尔克格罗夫",38.4088,-121.3716,166913],["海沃德",37.6688,-122.0808,158289],["萨利纳斯",36.6777,-121.6555,157380],["森尼韦尔",37.3688,-122.0363,151754],["罗斯维尔",38.7521,-121.288,130269],["维塞利亚",36.3302,-119.2921,130104],["康科德",37.978,-122.0311,128667],["瓦列霍",38.1041,-122.2566,121253],["费尔菲尔德",38.2494,-122.04,112970],["圣玛丽亚",34.953,-120.4357,105093],["圣马特奥",37.563,-122.3255,103536],["雷丁",40.5865,-122.3917,91582],["奇科",39.7285,-121.8375,90316],["利弗莫尔",37.6819,-121.768,88126],["特雷西",37.7399,-121.4262,87075],["默塞德",37.3022,-120.483,82436],["尤巴城",39.1405,-121.6169,66941],["圣克鲁兹",36.9741,-122.0308,64220],["马德拉",36.9613,-120.0607,64208],["佩塔卢马",38.2324,-122.6367,60438],["圣拉斐尔",37.9735,-122.5311,59162],["布伦特伍德",37.9319,-121.6958,58968],["伍德兰",38.6785,-121.7733,58567],["波特维尔",36.0652,-119.0168,56058],["汉福德",36.3274,-119.6457,55659],["沃森维尔",36.9102,-121.7569,53628],["德拉诺",35.7688,-119.2471,52733],["圣路易斯奥比斯波",35.2828,-120.6596,47339],["隆波克",34.6392,-120.4579,44164],["埃尔森特罗",32.792,-115.5631,43956],["摩根山",37.1305,-121.6544,42948],["霍利斯特",36.8524,-121.4016,37462],["洛斯巴诺斯",37.0583,-120.8499,37457],["里奇克莱斯特",35.6225,-117.6709,28780],["帕索罗布尔斯",35.6266,-120.691,27157],["尤里卡",40.8021,-124.1637,27017],["里德利",36.5963,-119.4504,25569],["Soledad",36.4247,-121.3263,25003],["Corcoran",36.098,-119.5604,22477],["南太浩湖",38.9332,-119.9844,21706],["Lakeside",32.8573,-116.9223,20648],["Dixon",38.4455,-121.8233,19390],["布莱斯",33.6103,-114.5964,19208],["Chowchilla",37.123,-120.2602,18510],["沙夫特",35.5005,-119.2718,18336],["Cameron Park",38.6688,-120.9872,18228],["科灵加",36.1397,-120.3602,16564],["Truckee",39.328,-120.1833,16299],["奥罗维尔",39.5139,-121.5578,16260],["尤凯亚",39.1502,-123.2078,15917],["Pacific Grove",36.6177,-121.9166,15674],["苏珊维尔",40.4163,-120.653,15247],["克利尔莱克",38.9582,-122.6264,15182],["Kerman",36.7236,-120.0599,14475],["雷德布拉夫",40.1785,-122.2358,14131],["奥本",38.8966,-121.0769,13953],["金城",36.2127,-121.126,13902],["阿夫纳尔",36.0041,-120.129,13301],["格拉斯瓦利",39.2191,-121.0611,12944],["Mendota",36.7536,-120.3816,11430],["Magalia",39.8121,-121.5783,11310],["Newman",37.3138,-121.0208,10899],["Delhi",37.4322,-120.7785,10755],["Fort Irwin",35.2627,-116.6847,8845],["Cloverdale",38.8055,-123.0172,8811],["Rio Vista",38.1639,-121.6958,8348],["猛犸湖",37.6486,-118.9721,7946],["伊里卡",41.7354,-122.6345,7597],["Orland",39.7474,-122.1964,7550],["Lemoore Station",36.2633,-119.9048,7438],["Calipatria",33.1256,-115.5142,7424],["布拉格堡",39.4457,-123.8053,7289],["Alta Sierra",35.7313,-118.5539,7047],["Ione",38.3527,-120.9327,7000],["Pollock Pines",38.7616,-120.5861,6871],["新月城",41.7559,-124.2018,6774],["Willows",39.5243,-122.1936,6069],["Cambria",35.5641,-121.0807,6032],["Colusa",39.2143,-122.0094,5935],["尼德尔斯",34.8481,-114.6141,4984],["Yosemite Lakes",37.1911,-119.7726,4952],["Willits",39.4096,-123.3556,4861],["索诺拉",37.9841,-120.3821,4818],["Lakeport",39.0429,-122.9158,4807],["Guerneville",38.5019,-122.9961,4534],["Rancho Calaveras",38.1274,-120.8583,4489],["Arnold",38.2555,-120.351,3843],["毕晓普",37.3635,-118.3951,3806],["Weaverville",40.731,-122.942,3600],["Rio Dell",40.4993,-124.1064,3387],["Mount Shasta",41.3102,-122.3123,3296],["Lockeford",38.1635,-121.1499,3233],["Squaw Valley",36.7402,-119.2468,3162],["Burney",40.8824,-121.6608,3154],["Angwin",38.5757,-122.45,3051],["Campo",32.6065,-116.4689,2684],["Weldon",35.6658,-118.2904,2642],["Alturas",41.4871,-120.5435,2594],["East Quincy",39.9341,-120.898,2489],["Buckhorn",38.4522,-120.5285,2429],["Lost Hills",35.6163,-119.6943,2412],["Auberry",37.0808,-119.4854,2369],["Loma Rica",39.3118,-121.4177,2368],["Hayfork",40.5543,-123.1831,2368],["Shingletown",40.4924,-121.8892,2283],["Three Rivers",36.4388,-118.9045,2182],["Mariposa",37.4849,-119.9663,2173],["Chester",40.3063,-121.2319,2144],["孤松镇",36.6063,-118.0646,2035]]}; // [name, lat, lon, population] from GeoNames
+</script>
+<script>
+(() => {
+"use strict";
+
+/* ---------- constants ---------- */
+const REGIONS = {
+  ca: {
+    name: "加州", long: "加州全境",
+    bounds: [[-124.6, 32.4], [-114.0, 42.05]],
+    query: { minlatitude: 32.0, maxlatitude: 42.3, minlongitude: -125.8, maxlongitude: -113.9 },
+    defaultMag: 2,
+    cities: CITIES.ca
+  },
+  la: {
+    name: "洛杉矶", long: "洛杉矶周边",
+    bounds: [[-119.75, 33.3], [-116.35, 34.95]],
+    query: { minlatitude: 33.0, maxlatitude: 35.2, minlongitude: -120.1, maxlongitude: -116.0 },
+    defaultMag: 1,
+    cities: CITIES.la
+  },
+  bay: {
+    name: "湾区", long: "旧金山湾区",
+    bounds: [[-123.1, 36.9], [-121.3, 38.5]],
+    query: { minlatitude: 36.75, maxlatitude: 38.9, minlongitude: -123.6, maxlongitude: -120.9 },
+    defaultMag: 1,
+    // Bay Area cities from the statewide list plus extra Bay Area towns (approx. 2020 population).
+    cities: (() => {
+      const extra = [["伯克利",37.8716,-122.2727,124321],["里士满",37.9358,-122.3477,116448],["安提阿",38.0049,-121.8058,115291],["圣克拉拉",37.3541,-121.9552,127647],["戴利城",37.6879,-122.4702,104901],["红木城",37.4852,-122.2364,84292],["山景城",37.3861,-122.0839,82376],["米尔皮塔斯",37.4323,-121.8996,80273],["帕洛阿尔托",37.4419,-122.143,68572],["库比蒂诺",37.323,-122.0322,60381],["圣莱安德罗",37.7249,-122.1561,91008],["联合城",37.5934,-122.0439,70143],["普莱森顿",37.6624,-121.8747,79871],["都柏林",37.7022,-121.9358,72589],["圣拉蒙",37.7799,-121.978,84605],["核桃溪",37.9101,-122.0652,70127],["匹兹堡",38.028,-121.8847,76416],["南旧金山",37.6547,-122.4077,66105],["阿拉米达",37.7652,-122.2416,78280],["纽瓦克",37.5297,-122.0402,47529],["坎贝尔",37.2872,-121.95,43959],["洛斯加托斯",37.2358,-121.9624,33529],["萨拉托加",37.2638,-122.023,31051],["吉尔罗伊",37.0058,-121.5683,59520],["圣布鲁诺",37.6305,-122.4111,43908],["伯灵格姆",37.5841,-122.3661,31386],["福斯特城",37.5585,-122.2711,33805],["门洛帕克",37.453,-122.1817,33780],["半月湾",37.4636,-122.4286,11795],["帕西菲卡",37.6138,-122.4869,38640],["诺瓦托",38.1074,-122.5697,53225],["米尔谷",37.906,-122.545,14231],["纳帕",38.2975,-122.2869,79246],["索诺玛",38.2919,-122.458,10739],["贝尼西亚",38.0494,-122.1586,27131],["马丁内斯",38.0194,-122.1341,37287],["丹维尔",37.8216,-121.9999,43582],["奥林达",37.8771,-122.1797,19514],["拉斐特",37.8858,-122.118,25391],["赫拉克勒斯",38.0172,-122.2886,26016],["埃尔塞里托",37.9161,-122.3108,25962],["卡斯特罗谷",37.6941,-122.0864,66441],["圣巴勃罗",37.9621,-122.3455,32127],["奥克利",37.9974,-121.7125,43357],["罗内特帕克",38.3396,-122.7011,44390],["希尔兹堡",38.6105,-122.8697,11340],["曼特卡",37.7974,-121.2161,83498],["瓦卡维尔",38.3566,-121.9877,102386],["苏伊森城",38.2385,-122.0402,29518],["斯科茨谷",37.0511,-122.0147,12224],["卡皮托拉",36.9752,-121.9533,9938],["萨利纳斯",36.6777,-121.6555,163542],["蒙特雷",36.6002,-121.8947,30218],["博德加湾",38.3333,-123.0481,1077],["博利纳斯",37.9094,-122.6864,1483]];
+      const base = CITIES.ca.filter(c => c[1] >= 36.5 && c[1] <= 38.9 && c[2] >= -123.6 && c[2] <= -120.9);
+      const names = new Set(base.map(c => c[0]));
+      return base.concat(extra.filter(c => !names.has(c[0])));
+    })()
+  }
+};
+const HASH = { ca: "#california", la: "#los-angeles", bay: "#bay-area" };
+const MAG_OPTS = [[0, "全部"], [1, "1.0+"], [2, "2.0+"], [2.5, "2.5+"], [3, "3.0+"]];
+const ROMAN = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
+// MMI palette: [fill, text]
+const MMI_COL = {
+  1: ["#55657f", "#fff"], 2: ["#2f8fc6", "#fff"], 3: ["#38c2a0", "#10231d"], 4: ["#f4d35e", "#2a2205"],
+  5: ["#f59b3c", "#2a1504"], 6: ["#e4502e", "#fff"], 7: ["#c11f2d", "#fff"], 8: ["#a01a7d", "#fff"],
+  9: ["#6c1b80", "#fff"], 10: ["#46125a", "#fff"]
+};
+const MMI_DESC = { 2: "微有感", 3: "轻微", 4: "轻", 5: "中等", 6: "强", 7: "很强", 8: "严重", 9: "剧烈" };
+const DIR_ZH = { N: "北", NNE: "北偏东北", NE: "东北", ENE: "东偏东北", E: "东", ESE: "东偏东南", SE: "东南", SSE: "南偏东南",
+  S: "南", SSW: "南偏西南", SW: "西南", WSW: "西偏西南", W: "西", WNW: "西偏西北", NW: "西北", NNW: "北偏西北" };
+const POLL_MS = 60000;
+
+/* Historical examples for when USGS can't be reached (approximate coordinates). */
+const EXAMPLES = [
+  { id: "ex-ridgecrest71", mag: 7.1, place: "Ridgecrest, CA", dirText: "里奇克莱斯特地震序列主震", time: Date.UTC(2019, 6, 6, 3, 19, 53), lat: 35.770, lon: -117.599, depth: 8.0, mmi: 8.4, tsunami: 0 },
+  { id: "ex-ridgecrest64", mag: 6.4, place: "Ridgecrest, CA", dirText: "里奇克莱斯特地震序列前震", time: Date.UTC(2019, 6, 4, 17, 33, 49), lat: 35.705, lon: -117.504, depth: 10.5, mmi: null, tsunami: 0 },
+  { id: "ex-ferndale", mag: 6.4, place: "Ferndale, CA", dirText: "外海", time: Date.UTC(2022, 11, 20, 10, 34, 24), lat: 40.525, lon: -124.423, depth: 17.9, mmi: null, tsunami: 0 },
+  { id: "ex-napa", mag: 6.0, place: "South Napa, CA", dirText: "南纳帕地震", time: Date.UTC(2014, 7, 24, 10, 20, 44), lat: 38.215, lon: -122.312, depth: 11.1, mmi: null, tsunami: 0 },
+  { id: "ex-lahabra", mag: 5.1, place: "La Habra, CA", dirText: "拉哈布拉地震", time: Date.UTC(2014, 2, 29, 4, 9, 42), lat: 33.932, lon: -117.917, depth: 4.8, mmi: null, tsunami: 0 },
+  { id: "ex-chino", mag: 5.4, place: "Chino Hills, CA", dirText: "奇诺岗地震", time: Date.UTC(2008, 6, 29, 18, 42, 15), lat: 33.953, lon: -117.761, depth: 14.7, mmi: null, tsunami: 0 },
+  { id: "ex-northridge", mag: 6.7, place: "Northridge, CA", dirText: "北岭地震", time: Date.UTC(1994, 0, 17, 12, 30, 55), lat: 34.213, lon: -118.537, depth: 18.2, mmi: 8.6, tsunami: 0 },
+  { id: "ex-landers", mag: 7.3, place: "Landers, CA", dirText: "兰德斯地震", time: Date.UTC(1992, 5, 28, 11, 57, 34), lat: 34.200, lon: -116.437, depth: 7.0, mmi: null, tsunami: 0 },
+  { id: "ex-loma", mag: 6.9, place: "Loma Prieta, CA", dirText: "洛马普列塔地震", time: Date.UTC(1989, 9, 18, 0, 4, 15), lat: 37.040, lon: -121.883, depth: 17.2, mmi: null, tsunami: 0 }
+].map(e => ({ ...e, url: "https://earthquake.usgs.gov/earthquakes/browse/significant.php", example: true }));
+
+/* ---------- state ---------- */
+const store = {
+  get(k, d) { try { const v = localStorage.getItem("caq." + k); return v == null ? d : JSON.parse(v); } catch (_) { return d; } },
+  set(k, v) { try { localStorage.setItem("caq." + k, JSON.stringify(v)); } catch (_) {} }
+};
+const hashRegion = () => Object.keys(HASH).find(k => HASH[k] === location.hash) || null;
+const S = {
+  region: hashRegion() || store.get("region", "ca"),
+  minMag: { ca: 2, la: 1, bay: 1, ...(store.get("minMag", null) || {}) },
+  days: store.get("days", 7),
+  tz: store.get("tz", "pt"),
+  follow: store.get("follow", true),
+  sound: store.get("sound", false),
+  notify: store.get("notify", false) && "Notification" in window && Notification.permission === "granted",
+  tab: "info",
+  events: [], selectedId: null, live: false, lastOk: null, seen: new Set(), firstLoad: true,
+  fetchSeq: 0
+};
+
+/* ---------- geo ---------- */
+const counties = topojson.feature(GEO, GEO.objects.counties).features;
+const others = topojson.feature(GEO, GEO.objects.others).features;
+const R_EARTH = 6371;
+function distKm(lat1, lon1, lat2, lon2) {
+  const toR = Math.PI / 180, dLat = (lat2 - lat1) * toR, dLon = (lon2 - lon1) * toR;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * toR) * Math.cos(lat2 * toR) * Math.sin(dLon / 2) ** 2;
+  return 2 * R_EARTH * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+// Atkinson & Wald (2007), California coefficients. Returns MMI estimate.
+function ipe(M, epiKm, depthKm) {
+  const D = Math.sqrt(epiKm * epiKm + Math.max(0, depthKm) ** 2);
+  const R = Math.sqrt(D * D + 14 * 14), lR = Math.log10(R);
+  const B = R > 30 ? Math.log10(R / 30) : 0;
+  const v = 12.27 + 2.270 * (M - 6) + 0.1304 * (M - 6) ** 2 - 1.30 * lR - 0.000707 * R + 1.95 * B - 0.577 * M * lR;
+  return Math.max(1, Math.min(10, v));
+}
+const mmiInt = v => Math.max(1, Math.min(10, Math.round(v)));
+
+/* ---------- formatting ---------- */
+function fmtParts(t) {
+  const opts = { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" };
+  if (S.tz === "pt") opts.timeZone = "America/Los_Angeles";
+  const p = {};
+  new Intl.DateTimeFormat("en-US", opts).formatToParts(new Date(t)).forEach(x => p[x.type] = x.value);
+  return p;
+}
+const tzLabel = () => S.tz === "pt" ? "PT" : "本机";
+function fmtFull(t) { const p = fmtParts(t); return `${p.year}/${p.month}/${p.day} ${p.hour}:${p.minute}:${p.second}`; }
+function fmtShort(t) { const p = fmtParts(t); return `${+p.month}月${+p.day}日 ${p.hour}:${p.minute}`; }
+function fmtAgo(t) {
+  const s = (Date.now() - t) / 1000;
+  if (s < 90) return "刚刚";
+  if (s < 3600) return Math.round(s / 60) + " 分钟前";
+  if (s < 86400 * 2) return Math.round(s / 3600) + " 小时前";
+  if (s < 86400 * 365) return Math.round(s / 86400) + " 天前";
+  return Math.floor(s / 86400 / 365.25) + " 年前";
+}
+function splitPlace(e) {
+  if (e.dirText) return { main: e.place, sub: e.dirText };
+  const m = /^(\d+(?:\.\d+)?)\s*km\s+([NSEW]{1,3})\s+of\s+(.+)$/i.exec(e.place || "");
+  if (m) return { main: m[3], sub: `${DIR_ZH[m[2].toUpperCase()] || m[2]} ${m[1]} km` };
+  return { main: e.place || "位置不明", sub: "" };
+}
+function magColor(m) {
+  if (m == null) return "#55657f";
+  return m < 2 ? "#3a8fd6" : m < 3 ? "#38c2a0" : m < 4 ? "#f4d35e" : m < 5 ? "#f59b3c" : m < 6 ? "#e4502e" : "#c0207a";
+}
+function depthColor(d) {
+  return d < 10 ? "#e4402e" : d < 30 ? "#f59b3c" : d < 70 ? "#f4d35e" : d < 150 ? "#38c2a0" : "#3a8fd6";
+}
+const fmtMag = m => m == null ? "—" : (Math.round(m * 10) / 10).toFixed(1);
+function maxInfo(e) {
+  if (e.mmi != null) return { v: mmiInt(e.mmi), src: "USGS ShakeMap", est: false };
+  return { v: mmiInt(ipe(e.mag ?? 0, 0, e.depth ?? 10)), src: "按公式推定", est: true };
+}
+
+/* ---------- DOM refs ---------- */
+const $ = id => document.getElementById(id);
+const svg = d3.select("#map");
+const gZoom = d3.select("#zoomLayer"), gOthers = d3.select("#gOthers"), gCounties = d3.select("#gCounties");
+const gDots = d3.select("#gDots"), gCities = d3.select("#gCities"), gBadges = d3.select("#gBadges"), gEpi = d3.select("#gEpi");
+
+/* ---------- map ---------- */
+const projection = d3.geoMercator();
+const path = d3.geoPath(projection);
+let transform = d3.zoomIdentity, W = 0, H = 0;
+const zoom = d3.zoom().scaleExtent([1, 14]).on("zoom", ev => { transform = ev.transform; gZoom.attr("transform", transform); drawOverlay(); });
+svg.call(zoom).on("dblclick.zoom", null);
+
+const othersSel = gOthers.selectAll("path").data(others).join("path").attr("class", "land other");
+const countySel = gCounties.selectAll("path").data(counties).join("path").attr("class", "land");
+const gCells = d3.select("#gCells");
+const lineSel = d3.select("#gLines").selectAll("path").data([...others, ...counties]).join("path").attr("class", f => others.includes(f) ? "lines other" : "lines");
+const clipSel = d3.select("#landClip").selectAll("path").data(counties).join("path");
+
+function isWide() { return window.matchMedia("(min-width: 761px)").matches; }
+function fitMap(animate) {
+  const box = $("map").getBoundingClientRect();
+  W = box.width; H = box.height;
+  const r = REGIONS[S.region], b = r.bounds;
+  const leftPad = isWide() ? (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--panel-w")) || 264) + 76 : 14;
+  const topPad = isWide() ? 64 : 56, botPad = isWide() ? 24 : 58;
+  const rightPad = isWide() ? 150 : 14;
+  const outline = { type: "Feature", geometry: { type: "LineString", coordinates: [b[0], [b[1][0], b[0][1]], b[1], [b[0][0], b[1][1]], b[0]] } };
+  projection.fitExtent([[leftPad, topPad], [Math.max(leftPad + 80, W - rightPad), Math.max(topPad + 80, H - botPad)]], outline);
+  othersSel.attr("d", path); countySel.attr("d", path); lineSel.attr("d", path); clipSel.attr("d", path);
+  buildCells();
+  if (animate) svg.transition().duration(450).call(zoom.transform, d3.zoomIdentity);
+  else svg.call(zoom.transform, d3.zoomIdentity);
+  drawOverlay();
+}
+let cellSel = null;
+// One area per city: Voronoi cells around city points, clipped to California's land.
+function buildCells() {
+  const r = REGIONS[S.region], q = REGIONS.ca.query;
+  const pts = r.cities.map(c => projection([c[2], c[1]]));
+  const a = projection([q.minlongitude, q.maxlatitude]), b = projection([q.maxlongitude, q.minlatitude]);
+  const vor = d3.Delaunay.from(pts).voronoi([a[0], a[1], b[0], b[1]]);
+  const cells = r.cities.map((c, i) => ({ i, d: vor.renderCell(i) }));
+  cellSel = gCells.selectAll("path").data(cells).join("path").attr("class", "cell").attr("d", d => d.d);
+}
+const screen = (lon, lat) => transform.apply(projection([lon, lat]));
+
+/* per-event intensity cache */
+const intensityCache = new Map();
+function intensities(e) {
+  const key = e.id + S.region;
+  if (intensityCache.has(key)) return intensityCache.get(key);
+  const M = e.mag ?? 0, dep = e.depth ?? 10;
+  const cities = REGIONS[S.region].cities.map(c => mmiInt(ipe(M, distKm(e.lat, e.lon, c[1], c[2]), dep)));
+  const res = { cities };
+  intensityCache.set(key, res);
+  return res;
+}
+
+function selected() { return S.events.find(e => e.id === S.selectedId) || null; }
+
+function drawOverlay() {
+  if (!W) return;
+  const ev = selected();
+  const showInt = S.tab !== "act" && ev;
+  const ints = showInt ? intensities(ev) : null;
+
+  // county fills
+  // city areas
+  if (cellSel) {
+    cellSel.style("fill", d => { const v = ints ? ints.cities[d.i] : 0; return v >= 2 ? MMI_COL[v][0] : null; })
+      .style("fill-opacity", ints ? .9 : null)
+      .classed("on", d => !!ints && ints.cities[d.i] >= 2);
+  }
+
+  const cities = REGIONS[S.region].cities;
+  const k = transform.k;
+  const inView = p => p[0] > -40 && p[0] < W + 40 && p[1] > -40 && p[1] < H + 40;
+  const cityData = cities.map((c, i) => ({ name: c[0], pop: c[3], p: screen(c[2], c[1]), mmi: ints ? ints.cities[i] : 0 }));
+
+  // badges: strongest first, skip ones that would overlap
+  const badges = [];
+  const size = !isWide() ? (k > 2.5 ? 22 : 19) : (k > 2.5 ? 26 : 22);
+  const boxes = [];
+  const hit = (x0, y0, x1, y1) => boxes.some(b => x0 < b[2] && x1 > b[0] && y0 < b[3] && y1 > b[1]);
+  if (ints) {
+    cityData.filter(c => c.mmi >= 2 && inView(c.p))
+      .sort((a, b) => b.mmi - a.mmi || b.pop - a.pop)
+      .forEach(c => {
+        const h = size / 2 + 1, x = c.p[0], y = c.p[1];
+        if (hit(x - h, y - h, x + h, y + h)) return;
+        boxes.push([x - h, y - h, x + h, y + h]); badges.push({ p: c.p, v: c.mmi, name: c.name });
+      });
+  }
+  const bSel = gBadges.selectAll("g.badge").data(badges).join(enter => {
+    const g = enter.append("g").attr("class", "badge");
+    g.append("rect"); g.append("text"); g.append("title");
+    return g;
+  });
+  bSel.attr("transform", d => `translate(${d.p[0]},${d.p[1]})`);
+  bSel.select("rect").attr("x", -size / 2).attr("y", -size / 2).attr("width", size).attr("height", size).attr("rx", 4)
+    .attr("fill", d => MMI_COL[d.v][0]).attr("stroke", d => d3.color(MMI_COL[d.v][0]).brighter(.8));
+  bSel.select("text").attr("font-size", d => (ROMAN[d.v].length > 2 ? size * .46 : size * .62)).attr("fill", d => MMI_COL[d.v][1]).attr("dy", 1).text(d => ROMAN[d.v]);
+  bSel.select("title").text(d => `${d.name}：推定烈度 ${ROMAN[d.v]}`);
+
+  // city names: biggest cities first; more appear as you zoom in
+  const popMin = (S.region === "ca" ? 250000 : 90000) / (k * k);
+  const labels = [];
+  const badgeAt = new Set(badges.map(b => b.name));
+  cityData.filter(c => c.pop >= popMin && inView(c.p)).sort((a, b) => b.pop - a.pop).forEach(c => {
+    const w = [...c.name].reduce((s, ch) => s + (ch.charCodeAt(0) > 255 ? 11 : 6), 0);
+    const dy = badgeAt.has(c.name) ? size / 2 + 11 : 13;
+    const x0 = c.p[0] - w / 2, y0 = c.p[1] + dy - 8;
+    if (hit(x0, y0, x0 + w, y0 + 13)) return;
+    boxes.push([x0, y0, x0 + w, y0 + 13]);
+    labels.push({ ...c, dy, dot: !badgeAt.has(c.name) });
+  });
+  const cSel = gCities.selectAll("g").data(labels, d => d.name).join(enter => {
+    const g = enter.append("g");
+    g.append("circle").attr("class", "city-dot").attr("r", 2.2);
+    g.append("text").attr("class", "city-label");
+    return g;
+  });
+  cSel.attr("transform", d => `translate(${d.p[0]},${d.p[1]})`);
+  cSel.select("circle").attr("opacity", d => d.dot ? 1 : 0);
+  cSel.select("text").attr("y", d => d.dy).text(d => d.name);
+
+  // quake dots
+  const now = Date.now();
+  const dots = S.events.filter(e => e.id !== S.selectedId || S.tab === "act").map(e => ({ e, p: screen(e.lon, e.lat) })).filter(d => inView(d.p));
+  dots.sort((a, b) => a.e.time - b.e.time);
+  const rOf = m => Math.max(2.5, 2.2 + Math.pow(Math.max(0, m ?? 0), 1.55) * 1.15);
+  const ageCol = t => { const h = (now - t) / 3.6e6; return h < 1 ? "#ff4d3d" : h < 24 ? "#f59b3c" : h < 24 * 7 ? "#f4d35e" : "#8fa3c0"; };
+  gDots.selectAll("circle").data(dots, d => d.e.id).join("circle").attr("class", "quake-dot")
+    .attr("cx", d => d.p[0]).attr("cy", d => d.p[1]).attr("r", d => rOf(d.e.mag))
+    .attr("fill", d => S.tab === "act" ? magColor(d.e.mag) : ageCol(d.e.time))
+    .attr("fill-opacity", S.tab === "act" ? .85 : .5)
+    .on("click", (ev, d) => { select(d.e.id, true); })
+    .selectAll("title").data(d => [d]).join("title").text(d => `M${fmtMag(d.e.mag)} ${d.e.place}\n${fmtFull(d.e.time)} ${tzLabel()}`);
+
+  // epicenter
+  const epi = ev && S.tab !== "act" ? [{ p: screen(ev.lon, ev.lat) }] : (ev ? [{ p: screen(ev.lon, ev.lat), small: true }] : []);
+  const eSel = gEpi.selectAll("g").data(epi).join(enter => {
+    const g = enter.append("g").attr("pointer-events", "none");
+    g.append("circle").attr("class", "epi-ring").attr("r", 8);
+    g.append("path").attr("d", "M-11,-11L11,11M11,-11L-11,11").attr("stroke", "#fff").attr("stroke-width", 11).attr("stroke-linecap", "round");
+    g.append("path").attr("d", "M-11,-11L11,11M11,-11L-11,11").attr("stroke", "#e02a1e").attr("stroke-width", 6).attr("stroke-linecap", "round");
+    return g;
+  });
+  eSel.attr("transform", d => `translate(${d.p[0]},${d.p[1]}) scale(${d.small ? .7 : 1})`);
+}
+
+/* ---------- legend ---------- */
+function drawLegend() {
+  const ul = $("legendList");
+  ul.textContent = "";
+  if (S.tab === "act") {
+    $("legendTitle").textContent = "震级";
+    [[6, "M6 以上"], [5, "M5"], [4, "M4"], [3, "M3"], [2, "M2"], [1, "M2 以下"]].forEach(([m, t]) => {
+      const li = document.createElement("li"), i = document.createElement("i");
+      i.style.background = magColor(m); i.style.borderRadius = "50%";
+      li.append(i, Object.assign(document.createElement("span"), { className: "r", textContent: t })); ul.append(li);
+    });
+  } else {
+    $("legendTitle").textContent = "推定烈度";
+    [8, 7, 6, 5, 4, 3, 2].forEach(v => {
+      const li = document.createElement("li"), i = document.createElement("i");
+      i.style.background = MMI_COL[v][0];
+      li.append(i, Object.assign(document.createElement("span"), { className: "r", textContent: `${ROMAN[v]}${v === 8 ? "+" : ""}` }),
+        Object.assign(document.createElement("span"), { className: "d", textContent: MMI_DESC[v] })); ul.append(li);
+    });
+  }
+}
+
+/* ---------- panels ---------- */
+function setText(id, t) { $(id).textContent = t; }
+function renderInfo() {
+  const e = selected();
+  const latest = S.events[0];
+  setText("infoTitle", !e ? "最新地震情报" : (e.example ? "历史地震示例" : (latest && e.id === latest.id ? "最新地震情报" : "地震情报")));
+  if (!e) {
+    $("maxbox").style.background = "#2a3346"; $("maxbox").style.color = "var(--fg)";
+    $("maxLbl").firstChild.nodeValue = "最大烈度"; setText("maxSrc", "—"); setText("maxVal", "—");
+    setText("eqWhen", S.live ? `所选时间范围内没有 M${MAG_OPTS.find(o => o[0] === S.minMag[S.region])?.[1] ?? ""} 地震` : "正在读取数据…");
+    setText("eqPlace", "—"); setText("eqDir", ""); setText("eqMag", "—"); setText("eqDepth", "—");
+    $("eqMagBar").style.background = "transparent"; $("eqDepthBar").style.background = "transparent";
+    $("eqTsu").className = "pill"; $("eqTsu").textContent = "—";
+    return;
+  }
+  const mi = maxInfo(e);
+  $("maxbox").style.background = MMI_COL[mi.v][0]; $("maxbox").style.color = MMI_COL[mi.v][1];
+  $("maxLbl").firstChild.nodeValue = mi.est ? "推定最大烈度" : "最大烈度";
+  setText("maxSrc", `修正麦加利烈度 · ${mi.src}`);
+  setText("maxVal", ROMAN[mi.v]);
+  setText("eqWhen", `${fmtShort(e.time)} ${tzLabel()} · ${fmtAgo(e.time)}`);
+  const pl = splitPlace(e);
+  setText("eqPlace", pl.main); setText("eqDir", pl.sub ? pl.sub + (e.example ? "" : " 发生地震") : "发生地震");
+  $("eqMag").textContent = ""; $("eqMag").append(e.magType ? Object.assign(document.createElement("small"), { textContent: e.magType + " " }) : "", fmtMag(e.mag));
+  $("eqMagBar").style.background = magColor(e.mag);
+  $("eqDepth").textContent = ""; $("eqDepth").append(String(Math.round(e.depth ?? 0)), Object.assign(document.createElement("small"), { textContent: "km" }));
+  $("eqDepthBar").style.background = depthColor(e.depth ?? 0);
+  const tsu = $("eqTsu"); tsu.textContent = "";
+  if (e.tsunami) {
+    tsu.className = "pill warn";
+    tsu.append("可能有海啸相关信息", Object.assign(document.createElement("small"), { textContent: "请以 tsunami.gov 的发布为准" }));
+  } else {
+    tsu.className = "pill";
+    tsu.append(e.mag >= 6.5 ? "未标记海啸信息" : "无海啸风险", Object.assign(document.createElement("small"), { textContent: e.mag >= 6.5 ? "大地震请同时查看 tsunami.gov" : "USGS 未标记海啸信息" }));
+  }
+  setText("eqSrc", e.example ? "历史示例（坐标为近似值）" : `资料：USGS${e.status === "reviewed" ? " · 已审核" : " · 自动测定"}`);
+  $("eqLink").href = /^https:\/\//.test(e.url || "") ? e.url : "https://earthquake.usgs.gov/earthquakes/map/";
+}
+
+function histItem(e) {
+  const li = document.createElement("li");
+  const b = document.createElement("button"); b.type = "button";
+  b.setAttribute("aria-current", e.id === S.selectedId ? "true" : "false");
+  const mi = maxInfo(e);
+  const box = document.createElement("div"); box.className = "mini";
+  box.dataset.l = mi.est ? "推定烈度" : "最大烈度";
+  box.style.background = MMI_COL[mi.v][0]; box.style.color = MMI_COL[mi.v][1];
+  box.textContent = ROMAN[mi.v];
+  if (ROMAN[mi.v].length > 2) box.style.fontSize = "21px";
+  const meta = document.createElement("div"); meta.className = "hmeta";
+  const pl = splitPlace(e);
+  const p = document.createElement("span"); p.className = "p"; p.textContent = pl.main; p.title = e.place;
+  const t = document.createElement("span"); t.className = "t"; t.textContent = `${fmtShort(e.time)} · ${e.example ? new Date(e.time).getUTCFullYear() + " 年" : fmtAgo(e.time)}`;
+  const m = document.createElement("span"); m.className = "m";
+  const dep = document.createElement("span"); dep.textContent = `深 ${Math.round(e.depth ?? 0)}km`;
+  const di = document.createElement("i"); di.style.background = depthColor(e.depth ?? 0);
+  const mm = document.createElement("span"); mm.append("M ", Object.assign(document.createElement("b"), { textContent: fmtMag(e.mag) }));
+  const mi2 = document.createElement("i"); mi2.style.background = magColor(e.mag);
+  m.append(dep, di, mm, mi2);
+  meta.append(p, t, m);
+  b.append(box, meta);
+  b.addEventListener("click", () => select(e.id, true));
+  b.setAttribute("aria-label", `M${fmtMag(e.mag)} ${e.place} ${fmtFull(e.time)}`);
+  li.append(b);
+  return li;
+}
+function renderHist() {
+  const ul = $("histList"); ul.textContent = "";
+  const list = S.events.filter(e => e.id !== S.selectedId).slice(0, 9);
+  if (!S.events.length) {
+    const d = document.createElement("li"); d.className = "empty";
+    d.textContent = S.live ? "所选范围内暂无地震。可以在设置里降低最小震级或拉长时间范围。" : "正在读取 USGS 数据…";
+    ul.append(d); return;
+  }
+  list.forEach(e => ul.append(histItem(e)));
+}
+function renderActivity() {
+  const ev = S.events;
+  setText("actTitle", `${REGIONS[S.region].name} · ${S.live ? ({ 1: "最近 24 小时", 7: "最近 7 天", 30: "最近 30 天" })[S.days] : "历史示例"}`);
+  setText("stN", ev.length);
+  setText("st3", ev.filter(e => e.mag >= 3).length);
+  setText("stMax", ev.length ? fmtMag(d3.max(ev, e => e.mag)) : "—");
+  setText("actCount", ev.length ? `${ev.length} 次` : "");
+  const ul = $("actList"); ul.textContent = "";
+  const show = ev.slice(0, 200);
+  if (!show.length) { const d = document.createElement("li"); d.className = "empty"; d.textContent = "暂无地震"; ul.append(d); }
+  show.forEach(e => ul.append(histItem(e)));
+  drawChart();
+}
+function drawChart() {
+  const c = d3.select("#chart");
+  const w = $("chart").clientWidth || 240, h = 130, m = { l: 24, r: 6, t: 6, b: 18 };
+  c.attr("viewBox", `0 0 ${w} ${h}`);
+  c.selectAll("*").remove();
+  const ev = S.events;
+  if (!ev.length) return;
+  const t1 = S.live ? Date.now() : d3.max(ev, e => e.time), t0 = S.live ? t1 - S.days * 864e5 : d3.min(ev, e => e.time);
+  const x = (S.live ? d3.scaleTime() : d3.scaleTime()).domain([t0, t1]).range([m.l, w - m.r]);
+  const yMax = Math.max(4, Math.ceil(d3.max(ev, e => e.mag ?? 0)));
+  const y = d3.scaleLinear().domain([Math.min(0, d3.min(ev, e => e.mag ?? 0)), yMax]).range([h - m.b, m.t]).nice();
+  const gy = c.append("g").attr("class", "grid");
+  y.ticks(4).forEach(v => {
+    gy.append("line").attr("x1", m.l).attr("x2", w - m.r).attr("y1", y(v)).attr("y2", y(v));
+    gy.append("text").attr("x", m.l - 5).attr("y", y(v)).attr("dy", "0.32em").attr("text-anchor", "end").text("M" + v);
+  });
+  const fmt = S.days === 1 && S.live ? (d => fmtParts(d).hour + "时") : (d => { const p = fmtParts(d); return S.live ? `${+p.month}/${+p.day}` : p.year; });
+  x.ticks(4).forEach(v => c.append("text").attr("x", x(v)).attr("y", h - 4).attr("text-anchor", "middle").text(fmt(v)));
+  c.append("g").selectAll("circle").data(ev.slice().sort((a, b) => (a.mag ?? 0) - (b.mag ?? 0))).join("circle")
+    .attr("cx", e => x(e.time)).attr("cy", e => y(e.mag ?? 0))
+    .attr("r", e => Math.max(2, 1.5 + Math.pow(Math.max(0, e.mag ?? 0), 1.4) * .8))
+    .attr("fill", e => magColor(e.mag)).attr("fill-opacity", .8)
+    .attr("stroke", e => e.id === S.selectedId ? "#fff" : "none").attr("stroke-width", 1.5);
+}
+
+function renderAll() {
+  renderInfo(); renderHist();
+  if (S.tab === "act") renderActivity();
+  drawLegend(); drawOverlay();
+}
+
+/* ---------- selection & tabs ---------- */
+function select(id, user) {
+  S.selectedId = id;
+  if (user && S.tab === "set") setTab("info");
+  else if (user && S.tab === "act" && !isWide()) setTab("info");
+  renderAll();
+}
+function setTab(t) {
+  S.tab = t;
+  ["info", "act", "set"].forEach(k => {
+    $("tab-" + k).setAttribute("aria-selected", String(k === t));
+    $("pane-" + k).hidden = k !== t;
+  });
+  if (t === "act") $("actDot").hidden = true;
+  renderAll();
+}
+$("tab-info").onclick = () => setTab("info");
+$("tab-act").onclick = () => setTab("act");
+$("tab-set").onclick = () => setTab("set");
+
+/* ---------- settings ---------- */
+function syncControls() {
+  document.querySelectorAll("[data-region]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.region === S.region)));
+  const sm = $("setMag"); sm.textContent = "";
+  MAG_OPTS.forEach(([v, t]) => {
+    const b = document.createElement("button"); b.type = "button"; b.id = "mm-" + String(v).replace(".", "_");
+    b.textContent = t; b.setAttribute("aria-pressed", String(S.minMag[S.region] === v));
+    b.onclick = () => { S.minMag[S.region] = v; store.set("minMag", S.minMag); syncControls(); reload(); };
+    sm.append(b);
+  });
+  document.querySelectorAll("#setRange button").forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.v === S.days)));
+  document.querySelectorAll("#setTz button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === S.tz)));
+  $("optFollow").checked = S.follow;
+  $("optSound").checked = S.sound;
+  $("optNotify").checked = S.notify;
+  document.title = REGIONS[S.region].name + "地震查看器";
+}
+function setRegion(r, fromHash) {
+  if (!REGIONS[r] || (r === S.region && !fromHash)) return;
+  S.region = r; store.set("region", r);
+  const want = HASH[r];
+  if (location.hash !== want) { try { history.replaceState(null, "", want); } catch (_) { location.hash = want; } }
+  intensityCache.clear();
+  syncControls(); fitMap(true); reload();
+}
+document.querySelectorAll("[data-region]").forEach(b => b.addEventListener("click", () => setRegion(b.dataset.region)));
+window.addEventListener("hashchange", () => { const r = hashRegion(); if (r && r !== S.region) setRegion(r, true); });
+document.querySelectorAll("#setRange button").forEach(b => b.onclick = () => { S.days = +b.dataset.v; store.set("days", S.days); syncControls(); reload(); });
+document.querySelectorAll("#setTz button").forEach(b => b.onclick = () => { S.tz = b.dataset.v; store.set("tz", S.tz); syncControls(); updateClock(); renderAll(); if (S.tab === "act") renderActivity(); });
+$("optFollow").onchange = e => { S.follow = e.target.checked; store.set("follow", S.follow); };
+$("optSound").onchange = e => { S.sound = e.target.checked; store.set("sound", S.sound); if (S.sound) { chime(); hideSoundHint(); } };
+$("optNotify").onchange = async e => {
+  if (!e.target.checked) { S.notify = false; store.set("notify", false); return; }
+  if (!("Notification" in window)) { e.target.checked = false; bannerShow("这个浏览器不支持系统通知。"); return; }
+  let perm = Notification.permission;
+  if (perm === "default") { try { perm = await Notification.requestPermission(); } catch (_) {} }
+  S.notify = perm === "granted"; e.target.checked = S.notify; store.set("notify", S.notify);
+  if (!S.notify) bannerShow("浏览器没有允许通知。可以在浏览器地址栏左边的网站设置里把“通知”改成允许，然后再打开这个开关。");
+  else new Notification("地震查看器", { body: "系统通知已开启。有新地震时会在这里提醒。", tag: "caq-test" });
+};
+
+/* ---------- sound ---------- */
+let actx = null;
+function chime() {
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state === "suspended") actx.resume();
+    const t = actx.currentTime;
+    [[880, 0], [660, .18], [880, .36]].forEach(([f, dt]) => {
+      const o = actx.createOscillator(), g = actx.createGain();
+      o.type = "sine"; o.frequency.value = f;
+      g.gain.setValueAtTime(0, t + dt); g.gain.linearRampToValueAtTime(.22, t + dt + .02); g.gain.exponentialRampToValueAtTime(.001, t + dt + .45);
+      o.connect(g).connect(actx.destination); o.start(t + dt); o.stop(t + dt + .5);
+    });
+  } catch (_) {}
+}
+
+// Browsers only allow sound after the user has interacted with the page; unlock on the first click/key.
+const SOUND_HINT = "提示音已开启：请先点一下页面任意位置，浏览器才允许播放声音。";
+function audioReady() { return !!actx && actx.state === "running"; }
+function hideSoundHint() { if ($("bannerText").textContent === SOUND_HINT) $("banner").hidden = true; }
+function soundHint() { if (S.sound && !audioReady() && $("banner").hidden) bannerShow(SOUND_HINT); }
+function unlockAudio() {
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state === "suspended") actx.resume().then(hideSoundHint, () => {});
+    else hideSoundHint();
+  } catch (_) {}
+}
+["pointerdown", "keydown"].forEach(t => document.addEventListener(t, unlockAudio, { capture: true }));
+
+/* New-quake alert: shared by the full refresh and the fast poll. */
+function announce(fresh) {
+  const e = fresh[0];
+  if (S.follow) S.selectedId = e.id;
+  if (S.sound) chime();
+  $("infoHead").classList.remove("flash"); void $("infoHead").offsetWidth; $("infoHead").classList.add("flash");
+  if (S.tab !== "act") $("actDot").hidden = false;
+  if (S.notify && "Notification" in window && Notification.permission === "granted") {
+    try {
+      const pl = splitPlace(e), mi = maxInfo(e);
+      const n = new Notification(`M${fmtMag(e.mag)} ${pl.main}${fresh.length > 1 ? `（另有 ${fresh.length - 1} 次）` : ""}`, {
+        body: `${fmtShort(e.time)} ${tzLabel()} · ${pl.sub || ""} · 深 ${Math.round(e.depth ?? 0)}km · ${mi.est ? "推定" : ""}最大烈度 ${ROMAN[mi.v]}`,
+        tag: "caq-" + e.id
+      });
+      n.onclick = () => { window.focus(); select(e.id, true); n.close(); };
+    } catch (_) {}
+  }
+}
+
+/* ---------- data ---------- */
+function inOtherLand(lon, lat) { return others.some(f => d3.geoContains(f, [lon, lat])); }
+function buildUrl() {
+  const q = REGIONS[S.region].query;
+  const p = new URLSearchParams({
+    format: "geojson", eventtype: "earthquake", orderby: "time", limit: "1000",
+    starttime: new Date(Date.now() - S.days * 864e5).toISOString().slice(0, 19),
+    ...Object.fromEntries(Object.entries(q).map(([k, v]) => [k, String(v)]))
+  });
+  const mm = S.minMag[S.region];
+  if (mm > 0) p.set("minmagnitude", String(mm));
+  return "https://earthquake.usgs.gov/fdsnws/event/1/query?" + p.toString();
+}
+function normalize(f) {
+  const p = f.properties || {}, c = (f.geometry && f.geometry.coordinates) || [];
+  return {
+    id: String(f.id), mag: typeof p.mag === "number" ? p.mag : null, magType: typeof p.magType === "string" ? p.magType.slice(0, 4) : "",
+    place: typeof p.place === "string" ? p.place : (typeof p.title === "string" ? p.title : ""), time: +p.time,
+    lon: +c[0], lat: +c[1], depth: typeof c[2] === "number" ? c[2] : 0,
+    mmi: typeof p.mmi === "number" ? p.mmi : null, tsunami: p.tsunami ? 1 : 0,
+    url: typeof p.url === "string" ? p.url : "", status: p.status
+  };
+}
+function bannerShow(text) { setText("bannerText", text); $("banner").hidden = false; }
+$("bannerClose").onclick = () => { $("banner").hidden = true; };
+
+async function load() {
+  const seq = ++S.fetchSeq, region = S.region;
+  let data = null, err = null;
+  try {
+    const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 15000);
+    const res = await fetch(buildUrl(), { signal: ctl.signal, cache: "no-store" });
+    clearTimeout(to);
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    data = await res.json();
+  } catch (e) { err = e; }
+  if (seq !== S.fetchSeq || region !== S.region) return;
+
+  if (data && Array.isArray(data.features)) {
+    let evs = data.features.map(normalize).filter(e => isFinite(e.lat) && isFinite(e.lon) && isFinite(e.time));
+    if (S.region === "ca") evs = evs.filter(e => !inOtherLand(e.lon, e.lat));
+    evs.sort((a, b) => b.time - a.time);
+    const wasLive = S.live;
+    S.live = true; S.lastOk = Date.now();
+    $("banner").hidden = true;
+    const fresh = wasLive && !S.firstLoad ? evs.filter(e => !S.seen.has(e.id)) : [];
+    evs.forEach(e => S.seen.add(e.id));
+    S.events = evs;
+    if (fresh.length) announce(fresh.sort((a, b) => b.time - a.time));
+    if (!S.selectedId || !evs.some(e => e.id === S.selectedId)) S.selectedId = evs[0] ? evs[0].id : null;
+    S.firstLoad = false;
+    soundHint();
+  } else if (!S.live) {
+    // Could not reach USGS and nothing live yet: show labelled historical examples.
+    S.events = EXAMPLES.filter(e => {
+      const q = REGIONS[S.region].query;
+      return e.lat >= q.minlatitude && e.lat <= q.maxlatitude && e.lon >= q.minlongitude && e.lon <= q.maxlongitude;
+    }).sort((a, b) => b.time - a.time);
+    if (!S.selectedId || !S.events.some(e => e.id === S.selectedId)) S.selectedId = S.events[0] ? S.events[0].id : null;
+    bannerShow("现在连不上 USGS，正在显示加州历史大地震示例，不是实时数据。在普通浏览器里打开独立版 HTML 文件，就能每 60 秒自动更新实时数据。");
+  }
+  updateClock();
+  renderAll();
+  if (S.tab === "act") renderActivity();
+}
+/* Fast poll: the USGS "past hour" summary feed is small and regenerated every minute.
+   Checking it every 15 s surfaces new quakes sooner than waiting for the full 60 s query. */
+const FAST_MS = 15000;
+const FAST_URL = "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_hour.geojson";
+let fastBusy = false;
+async function quickPoll() {
+  if (!S.live || fastBusy) return;
+  fastBusy = true;
+  const seq = S.fetchSeq, region = S.region;
+  try {
+    const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 10000);
+    const res = await fetch(FAST_URL, { signal: ctl.signal, cache: "no-store" });
+    clearTimeout(to);
+    if (!res.ok) return;
+    const data = await res.json();
+    if (seq !== S.fetchSeq || region !== S.region || !S.live || !Array.isArray(data.features)) return;
+    const q = REGIONS[region].query, mm = S.minMag[region], t0 = Date.now() - S.days * 864e5;
+    let evs = data.features.map(normalize).filter(e =>
+      isFinite(e.lat) && isFinite(e.lon) && isFinite(e.time) && e.time >= t0 &&
+      e.lat >= q.minlatitude && e.lat <= q.maxlatitude && e.lon >= q.minlongitude && e.lon <= q.maxlongitude &&
+      (mm > 0 ? (e.mag ?? -9) >= mm : true));
+    if (region === "ca") evs = evs.filter(e => !inOtherLand(e.lon, e.lat));
+    const byId = new Map(S.events.map(e => [e.id, e]));
+    const fresh = evs.filter(e => !S.seen.has(e.id)).sort((a, b) => b.time - a.time);
+    let changed = fresh.length > 0;
+    evs.forEach(e => {
+      const old = byId.get(e.id);
+      if (old && (old.mag !== e.mag || old.mmi !== e.mmi || old.status !== e.status || old.lat !== e.lat || old.lon !== e.lon)) {
+        intensityCache.delete(e.id + region); changed = true;
+      }
+      byId.set(e.id, e); S.seen.add(e.id);
+    });
+    S.lastOk = Date.now();
+    if (changed) {
+      S.events = [...byId.values()].sort((a, b) => b.time - a.time);
+      if (fresh.length) announce(fresh);
+      renderAll();
+      if (S.tab === "act") renderActivity();
+    }
+    updateClock();
+  } catch (_) {
+  } finally { fastBusy = false; }
+}
+
+function reload() {
+  S.selectedId = null; S.firstLoad = true; S.seen.clear(); S.live = false; S.events = [];
+  intensityCache.clear(); renderAll(); load();
+}
+function updateClock() {
+  const c = $("clock");
+  if (S.live && S.lastOk) {
+    // Show the current time ticking; the label says how long ago data was last checked.
+    const s = Math.max(0, Math.round((Date.now() - S.lastOk) / 1000));
+    setText("clockTime", fmtFull(Date.now()));
+    setText("clockLbl", `${tzLabel()} · ${s < 60 ? s + " 秒前" : Math.floor(s / 60) + " 分钟前"}更新`);
+    c.classList.toggle("stale", Date.now() - S.lastOk > POLL_MS * 3);
+  } else if (S.events.length && S.events[0].example) {
+    setText("clockTime", fmtFull(Date.now())); setText("clockLbl", "示例数据"); c.classList.add("stale");
+  } else { setText("clockLbl", "连接中"); }
+}
+
+/* ---------- boot ---------- */
+syncControls();
+if (!location.hash) { try { history.replaceState(null, "", HASH[S.region]); } catch (_) {} }
+fitMap(false);
+renderAll();
+load();
+setInterval(load, POLL_MS);
+setInterval(quickPoll, FAST_MS);
+setInterval(updateClock, 1000);
+setInterval(() => { if (S.events.length) { renderInfo(); } }, 30000);
+let rt = null;
+window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => { fitMap(false); if (S.tab === "act") drawChart(); }, 120); });
+$("zin").onclick = () => svg.transition().duration(250).call(zoom.scaleBy, 1.6);
+$("zout").onclick = () => svg.transition().duration(250).call(zoom.scaleBy, 1 / 1.6);
+$("zfit").onclick = () => fitMap(true);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && S.lastOk && Date.now() - S.lastOk > POLL_MS) load(); });
+})();
+</script>
+
+</body>
+</html>
