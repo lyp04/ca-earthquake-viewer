@@ -423,21 +423,18 @@ const REGIONS = {
     name: "加州", long: "加州全境",
     bounds: [[-124.6, 32.4], [-114.0, 42.05]],
     query: { minlatitude: 32.0, maxlatitude: 42.3, minlongitude: -125.8, maxlongitude: -113.9 },
-    defaultMag: 2,
     cities: CITIES.ca
   },
   la: {
     name: "洛杉矶", long: "洛杉矶周边",
     bounds: [[-119.75, 33.3], [-116.35, 34.95]],
     query: { minlatitude: 33.0, maxlatitude: 35.2, minlongitude: -120.1, maxlongitude: -116.0 },
-    defaultMag: 1,
     cities: CITIES.la
   },
   bay: {
     name: "湾区", long: "旧金山湾区",
     bounds: [[-123.1, 36.9], [-121.3, 38.5]],
     query: { minlatitude: 36.75, maxlatitude: 38.9, minlongitude: -123.6, maxlongitude: -120.9 },
-    defaultMag: 1,
     // Bay Area cities from the statewide list plus extra Bay Area towns (approx. 2020 population).
     cities: (() => {
       const extra = [["伯克利",37.8716,-122.2727,124321],["里士满",37.9358,-122.3477,116448],["安提阿",38.0049,-121.8058,115291],["圣克拉拉",37.3541,-121.9552,127647],["戴利城",37.6879,-122.4702,104901],["红木城",37.4852,-122.2364,84292],["山景城",37.3861,-122.0839,82376],["米尔皮塔斯",37.4323,-121.8996,80273],["帕洛阿尔托",37.4419,-122.143,68572],["库比蒂诺",37.323,-122.0322,60381],["圣莱安德罗",37.7249,-122.1561,91008],["联合城",37.5934,-122.0439,70143],["普莱森顿",37.6624,-121.8747,79871],["都柏林",37.7022,-121.9358,72589],["圣拉蒙",37.7799,-121.978,84605],["核桃溪",37.9101,-122.0652,70127],["匹兹堡",38.028,-121.8847,76416],["南旧金山",37.6547,-122.4077,66105],["阿拉米达",37.7652,-122.2416,78280],["纽瓦克",37.5297,-122.0402,47529],["坎贝尔",37.2872,-121.95,43959],["洛斯加托斯",37.2358,-121.9624,33529],["萨拉托加",37.2638,-122.023,31051],["吉尔罗伊",37.0058,-121.5683,59520],["圣布鲁诺",37.6305,-122.4111,43908],["伯灵格姆",37.5841,-122.3661,31386],["福斯特城",37.5585,-122.2711,33805],["门洛帕克",37.453,-122.1817,33780],["半月湾",37.4636,-122.4286,11795],["帕西菲卡",37.6138,-122.4869,38640],["诺瓦托",38.1074,-122.5697,53225],["米尔谷",37.906,-122.545,14231],["纳帕",38.2975,-122.2869,79246],["索诺玛",38.2919,-122.458,10739],["贝尼西亚",38.0494,-122.1586,27131],["马丁内斯",38.0194,-122.1341,37287],["丹维尔",37.8216,-121.9999,43582],["奥林达",37.8771,-122.1797,19514],["拉斐特",37.8858,-122.118,25391],["赫拉克勒斯",38.0172,-122.2886,26016],["埃尔塞里托",37.9161,-122.3108,25962],["卡斯特罗谷",37.6941,-122.0864,66441],["圣巴勃罗",37.9621,-122.3455,32127],["奥克利",37.9974,-121.7125,43357],["罗内特帕克",38.3396,-122.7011,44390],["希尔兹堡",38.6105,-122.8697,11340],["曼特卡",37.7974,-121.2161,83498],["瓦卡维尔",38.3566,-121.9877,102386],["苏伊森城",38.2385,-122.0402,29518],["斯科茨谷",37.0511,-122.0147,12224],["卡皮托拉",36.9752,-121.9533,9938],["萨利纳斯",36.6777,-121.6555,163542],["蒙特雷",36.6002,-121.8947,30218],["博德加湾",38.3333,-123.0481,1077],["博利纳斯",37.9094,-122.6864,1483]];
@@ -482,7 +479,7 @@ const store = {
 const hashRegion = () => Object.keys(HASH).find(k => HASH[k] === location.hash) || null;
 const S = {
   region: hashRegion() || store.get("region", "ca"),
-  minMag: { ca: 2, la: 1, bay: 1, ...(store.get("minMag", null) || {}) },
+  minMag: (m => typeof m === "number" ? m : (m && typeof m.ca === "number" ? m.ca : 2))(store.get("minMag", null)),
   days: store.get("days", 7),
   tz: store.get("tz", "pt"),
   follow: store.get("follow", true),
@@ -733,7 +730,7 @@ function renderInfo() {
   if (!e) {
     $("maxbox").style.background = "#2a3346"; $("maxbox").style.color = "var(--fg)";
     $("maxLbl").firstChild.nodeValue = "最大烈度"; setText("maxSrc", "—"); setText("maxVal", "—");
-    setText("eqWhen", S.live ? `所选时间范围内没有 M${MAG_OPTS.find(o => o[0] === S.minMag[S.region])?.[1] ?? ""} 地震` : "正在读取数据…");
+    setText("eqWhen", S.live ? `所选时间范围内没有 M${MAG_OPTS.find(o => o[0] === S.minMag)?.[1] ?? ""} 地震` : "正在读取数据…");
     setText("eqPlace", "—"); setText("eqDir", ""); setText("eqMag", "—"); setText("eqDepth", "—");
     $("eqMagBar").style.background = "transparent"; $("eqDepthBar").style.background = "transparent";
     $("eqTsu").className = "pill"; $("eqTsu").textContent = "—";
@@ -870,8 +867,8 @@ function syncControls() {
   const sm = $("setMag"); sm.textContent = "";
   MAG_OPTS.forEach(([v, t]) => {
     const b = document.createElement("button"); b.type = "button"; b.id = "mm-" + String(v).replace(".", "_");
-    b.textContent = t; b.setAttribute("aria-pressed", String(S.minMag[S.region] === v));
-    b.onclick = () => { S.minMag[S.region] = v; store.set("minMag", S.minMag); syncControls(); reload(); };
+    b.textContent = t; b.setAttribute("aria-pressed", String(S.minMag === v));
+    b.onclick = () => { S.minMag = v; store.set("minMag", S.minMag); syncControls(); reload(); };
     sm.append(b);
   });
   document.querySelectorAll("#setRange button").forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.v === S.days)));
@@ -959,11 +956,11 @@ function inOtherLand(lon, lat) { return others.some(f => d3.geoContains(f, [lon,
 function buildUrl() {
   const q = REGIONS[S.region].query;
   const p = new URLSearchParams({
-    format: "geojson", eventtype: "earthquake", orderby: "time", limit: "1000",
+    format: "geojson", eventtype: "earthquake", orderby: "time", limit: "5000",
     starttime: new Date(Date.now() - S.days * 864e5).toISOString().slice(0, 19),
     ...Object.fromEntries(Object.entries(q).map(([k, v]) => [k, String(v)]))
   });
-  const mm = S.minMag[S.region];
+  const mm = S.minMag;
   if (mm > 0) p.set("minmagnitude", String(mm));
   return "https://earthquake.usgs.gov/fdsnws/event/1/query?" + p.toString();
 }
@@ -996,6 +993,10 @@ async function load() {
     let evs = data.features.map(normalize).filter(e => isFinite(e.lat) && isFinite(e.lon) && isFinite(e.time));
     if (S.region === "ca") evs = evs.filter(e => !inOtherLand(e.lon, e.lat));
     evs.sort((a, b) => b.time - a.time);
+    if (S.live && evs.length) {
+      const ids = new Set(evs.map(e => e.id)), newest = evs[0].time;
+      evs = S.events.filter(e => !ids.has(e.id) && e.time > newest).concat(evs);
+    }
     const wasLive = S.live;
     S.live = true; S.lastOk = Date.now();
     $("banner").hidden = true;
@@ -1035,7 +1036,7 @@ async function quickPoll() {
     if (!res.ok) return;
     const data = await res.json();
     if (seq !== S.fetchSeq || region !== S.region || !S.live || !Array.isArray(data.features)) return;
-    const q = REGIONS[region].query, mm = S.minMag[region], t0 = Date.now() - S.days * 864e5;
+    const q = REGIONS[region].query, mm = S.minMag, t0 = Date.now() - S.days * 864e5;
     let evs = data.features.map(normalize).filter(e =>
       isFinite(e.lat) && isFinite(e.lon) && isFinite(e.time) && e.time >= t0 &&
       e.lat >= q.minlatitude && e.lat <= q.maxlatitude && e.lon >= q.minlongitude && e.lon <= q.maxlongitude &&

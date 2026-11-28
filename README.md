@@ -1,59 +1,99 @@
-# 加州地震查看器
+<div align="center">
 
-实时显示加州地震的网页：在地图上标出震中，估算各城市的摇晃程度（烈度），有新地震时自动跳转、响铃和弹出系统通知。
+# 加州地震查看器 · California Quake Viewer
 
-**在线打开：<https://lyp04.github.io/ca-earthquake-viewer/>**
+**カリフォルニア地震情報**
 
-![加州地震查看器截图](docs/screenshot.jpg)
+实时地震情报 · 推定烈度地图 · 新地震提醒<br>
+Live earthquake bulletins · Estimated intensity map · New-quake alerts
 
-## 功能
+### [▶ 在线打开 / Open live site](https://lyp04.github.io/ca-earthquake-viewer/)
 
-- **实时数据**：资料来自 [USGS](https://earthquake.usgs.gov/earthquakes/map/)。每 15 秒检查一次新地震，每 60 秒完整刷新一次。顶部时钟显示距离上次更新过了多久。
-- **三个地区**：加州全境、洛杉矶周边、旧金山湾区。可以直接用链接打开：
-  - 加州：[`#california`](https://lyp04.github.io/ca-earthquake-viewer/#california)
-  - 洛杉矶：[`#los-angeles`](https://lyp04.github.io/ca-earthquake-viewer/#los-angeles)
-  - 湾区：[`#bay-area`](https://lyp04.github.io/ca-earthquake-viewer/#bay-area)
-- **烈度地图**：地图按城市分块（每块是离该城市最近的区域，不是官方市界），按估算烈度上色，并标出罗马数字。
-- **地震情报和履历**：显示最新地震的时间、地点、震级、深度和海啸信息，下面列出最近的地震，点一下就切换过去。
-- **地震活动**：所选时间范围内的地震次数、M3.0 以上次数、最大震级，以及震级随时间的分布图。
-- **新地震提醒**：自动显示最新地震、提示音、系统通知（窗口在后台也会弹出），都可以在设置里开关。
-- **设置**：最小震级（全部 / 1.0+ / 2.0+ / 2.5+ / 3.0+）、时间范围（24 小时 / 7 天 / 30 天）、时间显示（太平洋时间 / 本机时间）。设置保存在浏览器里。
-- 手机上也能用，面板会移到地图下方。
+[加州 California](https://lyp04.github.io/ca-earthquake-viewer/#california) ·
+[洛杉矶 Los Angeles](https://lyp04.github.io/ca-earthquake-viewer/#los-angeles) ·
+[湾区 Bay Area](https://lyp04.github.io/ca-earthquake-viewer/#bay-area)
 
-## 烈度说明
+![加州地震查看器截图 / Screenshot](docs/screenshot.jpg)
 
-烈度使用美国的**修正麦加利烈度（MMI）**，用罗马数字 I–X 表示，不是日本气象厅的震度（0–7）。
+</div>
 
-- USGS 发布了 [ShakeMap](https://earthquake.usgs.gov/data/shakemap/) 时，“最大烈度”使用 ShakeMap 的数值。
-- 没有 ShakeMap 时（大多数小地震），显示“推定”，用 Atkinson & Wald (2007) 的加州公式，根据震级、距离和深度估算。
-- 地图上各城市的烈度都是用这个公式估算的，**只供参考**。
+---
 
-## 本地运行
+## 【概要】简介 · Overview
 
-整个应用就是一个 `index.html`，不需要安装或编译。因为要从 USGS 抓数据，请用本地服务器打开，不要直接双击文件：
+一个日式地震情报风格的网页：深色地图、左侧情报卡片、按城市标出推定烈度、红色 ✕ 标出震源。数据来自 USGS，打开就自动更新。
+
+A web page in the style of Japanese earthquake bulletins: dark map, info cards on the left, estimated intensity badges for each city, and a red ✕ at the epicenter. Data comes from the USGS and updates automatically while the page is open.
+
+## 【情報】功能 · Features
+
+| | 中文 | English |
+|---|---|---|
+| ⏱ | **实时数据**：每 15 秒检查新地震，每 60 秒完整刷新；顶部时钟显示上次更新是几秒前 | **Live data**: checks for new quakes every 15 s, full refresh every 60 s; the top clock shows how long ago data was updated |
+| 🗾 | **三个地区**：加州全境、洛杉矶周边、旧金山湾区 | **Three regions**: all of California, Los Angeles area, SF Bay Area |
+| 🟥 | **推定烈度地图**：地图按城市分块，按烈度上色并标出罗马数字 | **Intensity map**: the map is split by nearest city, colored and labeled by estimated intensity |
+| 📋 | **地震情报 / 履历**：时间、地点、震级、深度、海啸信息，以及最近的地震列表 | **Bulletin & history**: time, place, magnitude, depth, tsunami info, plus a list of recent quakes |
+| 📈 | **地震活动**：次数统计和震级随时间分布图 | **Activity**: counts and a magnitude-over-time chart |
+| 🔔 | **新地震提醒**：自动跳到最新地震、提示音、系统通知（窗口在后台也会弹出） | **Alerts**: jumps to the newest quake, plays a chime, and shows a system notification even in the background |
+| ⚙️ | **设置**：最小震级（所有地区共用）、时间范围、太平洋时间 / 本机时间 | **Settings**: minimum magnitude (shared by all regions), time range, Pacific / local time |
+| 📱 | 手机上也能用 | Works on phones |
+
+## 【震度】烈度说明 · Intensity scale
+
+画面是日式风格，但烈度用的是**美国修正麦加利烈度（MMI，I–X）**，不是日本气象厅震度（0–7）。
+
+The look is Japanese, but intensity uses the **US Modified Mercalli Intensity (MMI, I–X)**, not the JMA shindo scale (0–7).
+
+![II](https://img.shields.io/badge/II-微有感_Weak-2f8fc6)
+![III](https://img.shields.io/badge/III-轻微_Weak-38c2a0)
+![IV](https://img.shields.io/badge/IV-轻_Light-f4d35e)
+![V](https://img.shields.io/badge/V-中等_Moderate-f59b3c)
+![VI](https://img.shields.io/badge/VI-强_Strong-e4502e)
+![VII](https://img.shields.io/badge/VII-很强_Very_strong-c11f2d)
+![VIII+](https://img.shields.io/badge/VIII%2B-严重_Severe-a01a7d)
+
+- **最大烈度 / Max intensity**：USGS 有 [ShakeMap](https://earthquake.usgs.gov/data/shakemap/) 时用实测值；没有时标“推定”，用 Atkinson & Wald (2007) 加州公式按震级、距离、深度估算。
+  Uses the ShakeMap value when the USGS has one; otherwise it is marked “estimated” and computed with the Atkinson & Wald (2007) California equation from magnitude, distance and depth.
+- **城市烈度 / City intensities**：全部是公式估算，只供参考。
+  All estimated with the same equation; for reference only.
+- **大致对照 / Rough comparison**：日本震度 4 ≈ MMI V–VI，震度 5 弱 ≈ MMI VII。
+  JMA shindo 4 ≈ MMI V–VI, shindo 5-lower ≈ MMI VII.
+
+## 【起動】本地运行 · Run locally
+
+整个应用就是一个 `index.html`，不用安装或编译。请用本地服务器打开（需要联网）：
+
+The whole app is one `index.html`, with nothing to install or build. Serve it locally (internet connection needed):
 
 ```bash
 python3 -m http.server 8765
 ```
 
-然后在浏览器打开 <http://localhost:8765>。需要联网（地图库、字体和地震数据都从网上加载）。
+然后打开 / Then open <http://localhost:8765>
 
-## 技术
+> 设置保存在浏览器里，并且按网址分开保存：本地版和 GitHub 版各有一份自己的设置。
+> Settings are saved in the browser per address, so the local copy and the GitHub copy each keep their own.
 
-- 单个 HTML 文件，原生 JavaScript
-- [D3.js v7](https://d3js.org/) 画地图和图表，[TopoJSON](https://github.com/topojson/topojson-client) 处理地图边界
-- 数据接口：
-  - USGS FDSN 事件查询接口（完整刷新）
-  - USGS “过去一小时”汇总数据（快速检查新地震）
-- 部署在 GitHub Pages，推送到 `main` 分支后自动更新
+## 【技術】技术 · Tech
 
-## 数据来源
+- 单个 HTML 文件，原生 JavaScript / Single HTML file, plain JavaScript
+- [D3.js v7](https://d3js.org/) + [TopoJSON](https://github.com/topojson/topojson-client)
+- USGS FDSN 事件接口（完整刷新）+ “过去一小时”汇总数据（快速检查）
+  USGS FDSN event API (full refresh) + “past hour” summary feed (fast check)
+- GitHub Pages：推送到 `main` 后约一分钟自动更新 / redeploys about a minute after a push to `main`
 
-- 地震数据：[美国地质调查局（USGS）](https://earthquake.usgs.gov/)
-- 城市名称、坐标和人口：[GeoNames](https://www.geonames.org/)（CC BY 4.0）。湾区另外补充了一些城市，人口为约数。
+## 【出典】数据来源 · Data sources
 
-## 重要说明
+- 地震 / Earthquakes：[USGS](https://earthquake.usgs.gov/)
+- 城市名称、坐标、人口 / City names, coordinates, population：[GeoNames](https://www.geonames.org/)（CC BY 4.0）。湾区补充了一些城市，人口为约数 / Some extra Bay Area towns were added with approximate populations.
 
-- **这个页面不是地震预警。** USGS 一般在地震发生几分钟后才发布数据，摇晃时它来不及提醒你。要在摇晃前收到警报，请安装加州官方的 [MyShake](https://myshake.berkeley.edu/)（有手机版和 Mac 版），或打开手机自带的地震警报 / 紧急警报。
-- 海啸信息以 [tsunami.gov](https://www.tsunami.gov/) 为准。
-- 连不上 USGS 时，页面会显示加州历史大地震示例，并在页面上标明“不是实时数据”。
+## 【注意】重要说明 · Important
+
+> [!WARNING]
+> **这不是地震预警。** USGS 一般在地震后几分钟才发布数据。要在摇晃前收到警报，请安装 [MyShake](https://myshake.berkeley.edu/)（手机 / Mac），或打开手机的地震警报 / 紧急警报。
+>
+> **This is not an earthquake early warning.** The USGS usually publishes data a few minutes after a quake. For alerts before shaking arrives, install [MyShake](https://myshake.berkeley.edu/) (phone / Mac) or turn on your phone’s earthquake / emergency alerts.
+
+- 海啸信息以 [tsunami.gov](https://www.tsunami.gov/) 为准 / For tsunami information, follow [tsunami.gov](https://www.tsunami.gov/).
+- 连不上 USGS 时，页面显示加州历史大地震示例，并标明不是实时数据。
+  If the USGS can’t be reached, the page shows past California quakes, clearly marked as not live.
